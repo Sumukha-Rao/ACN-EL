@@ -1,0 +1,5 @@
+{
+  "ap_count": 2, "station_count": 1, "subnet": "10.0.0.0/24",
+  "spacing_m": 40, "range_m": 35, "speed_mps": 2,
+  "sample_seconds": 1, "propagation_exponent": 3, "seed": 42
+}
