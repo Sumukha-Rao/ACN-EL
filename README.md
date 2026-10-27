@@ -7,6 +7,8 @@ has passed yet. No synthetic measurements are presented as experimental results.
 This project concerns Wi-Fi mobility with stable IPv4 addresses on one Layer 2
 subnet. It does **not** implement RFC 6275 Mobile IPv6, home agents, or care-of addresses.
 
+For a step-by-step walkthrough, start with [How to run ACN-EL](HOW_TO_RUN.md).
+
 ## Implementation checklist
 
 - [x] Inspect environment and official Mininet-WiFi APIs.
