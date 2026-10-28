@@ -1,0 +1,30 @@
+{
+  "ap_count": 3,
+  "station_count": 5,
+  "subnet": "10.0.0.0/24",
+  "spacing_m": 40,
+  "range_m": 35,
+  "speed_mps": 2,
+  "sample_seconds": 1,
+  "propagation_exponent": 3,
+  "seed": 42,
+  "duration_s": 60,
+  "probe_interval_s": 0.1,
+  "traffic_mbps": 0.5,
+  "capacity_mbps": 20,
+  "evaluation_seconds": 1,
+  "congested_link_mbps": 5,
+  "handover": {
+    "weights": {
+      "signal": 0.4,
+      "bandwidth": 0.25,
+      "latency": 0.2,
+      "loss": 0.15
+    },
+    "margin": 10,
+    "consecutive": 3,
+    "cooldown_s": 5,
+    "minimum_rssi": -80
+  },
+  "scenario": "congested"
+}

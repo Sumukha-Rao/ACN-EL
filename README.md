@@ -1,84 +1,78 @@
 # Intelligent Mobile IP Tracking and Adaptive Handover Monitoring
 
-**Status: Phase 1 scaffold; wireless execution blocked in the current cloud machine.**
-Nine configuration/parser unit tests pass. No emulator acceptance test or experiment
-has passed yet. No synthetic measurements are presented as experimental results.
+A Python/Mininet-WiFi academic project for Wi-Fi mobility, measured network
+performance and controlled SSF/adaptive handover comparisons. Stations use one
+bridged IPv4 subnet and retain their addresses. This is not RFC 6275 Mobile IPv6.
 
-This project concerns Wi-Fi mobility with stable IPv4 addresses on one Layer 2
-subnet. It does **not** implement RFC 6275 Mobile IPv6, home agents, or care-of addresses.
+**Start here: [Linux Mint setup and run guide](HOW_TO_RUN.md).**
+A VM is optional on Ubuntu-based Linux Mint. Native setup supports Mint 21/22
+and Ubuntu 22.04/24.04; its host installation still needs validation on your PC.
 
-For a step-by-step walkthrough, start with [How to run ACN-EL](HOW_TO_RUN.md).
+```bash
+bash scripts/install-mint.sh   # normal user; requests sudo for system setup
+bash scripts/start-mint.sh     # worker + local dashboard; Ctrl+C stops services
+```
 
-## Implementation checklist
+## Implementation and validation status
 
-- [x] Inspect environment and official Mininet-WiFi APIs.
-- [x] Create configurable Phase 1 topology and genuine traffic smoke-test runner.
-- [x] Test configuration, trajectory and output parsers without privileges.
-- [ ] Execute two-AP/one-station mobility acceptance test on a suitable VM.
-- [ ] Execute three-AP/five-station topology with traffic.
-- [ ] Phase 2: collectors, handover events, SQLite schema and accuracy tests.
-- [ ] Phase 3: SSF and adaptive scoring, hysteresis, persistence and cooldown tests.
-- [ ] Phase 4: controlled simulator interface, Flask API and four dashboard pages.
-- [ ] Phase 5: five paired scenarios, five repetitions per algorithm, analysis and report.
+| Phase | Implementation | Validation in this cloud machine |
+| --- | --- | --- |
+| 1: wireless simulation | Basic and expanded topologies; deterministic mobility; ping and UDP iperf3 | Config/parser tests pass; real wireless tests blocked |
+| 2: monitoring | Kernel BSSID/RSSI, positions/IP, continuous timestamped probes, handover detection, SQLite | Parser, detection, constraints and adapter integration tests pass |
+| 3: decisions | SSF, normalized adaptive scoring, hysteresis, persistence, cooldown, association commands | Policy and control integration tests pass using a labeled test adapter |
+| 4: API/dashboard | Validated lifecycle API; separate privileged worker; four responsive dashboard views | API tests and Chromium browser checks pass |
+| 5: evaluation | Five scenarios, 50-run paired matrix, statistical summaries, exportable plots/report | Plan/statistics/export tests pass; genuine matrix remains unrun |
 
-Later phases are deliberately gated on actual wireless validation. The reserved
-directories do not imply those components exist.
+**Real emulator acceptance and final experimental conclusions remain pending.**
+This cloud host lacks root/network capabilities, kernel modules and Mininet-WiFi.
+The software has been implemented across the phases, but this does not satisfy
+all original acceptance criteria until the real runs pass. No fabricated results
+are included. See [validation status](docs/VALIDATION.md).
 
-## Local development
-
-From this repository:
+## Development without wireless privileges
 
 ```bash
 bash scripts/setup-dev.sh
-.venv/bin/python -m simulation.preflight
+.venv/bin/python -m backend.app
 ```
 
-The preflight command returns 2 when prerequisites are missing. Python 3.12.14
-on Debian 13 was used for the nine unit tests. Mininet-WiFi compatibility with
-this runtime has not been established by execution.
+This starts an empty local dashboard for inspection. Start is disabled without
+a ready emulator worker. Unit tests do not require root. Do not run the web
+application as root. Flask only queues known scenarios in SQLite; it never
+executes shell commands or accepts arbitrary topology scripts from HTTP.
 
-See [VM setup and execution](docs/environment.md) for emulator installation and
-the required acceptance commands. Those commands require a dedicated Linux VM.
+## Project layout
 
-## Components
+- `simulation/`: topology, mobility, Phase 1 smoke runner, real emulator adapter,
+  experiment engine, diagnostics and privileged queue worker.
+- `monitoring/`: actual link/probe collection and observed handover detection.
+- `algorithms/`: pure SSF and adaptive decision policies, configurable scoring.
+- `backend/`: SQLite schema and Flask API.
+- `frontend/`: topology, station monitoring, event history and comparison pages;
+  Chart.js is vendored with its MIT license for offline use.
+- `experiments/scenarios/`: normal, congested, high-speed, overlap and concurrent
+  mobility JSON configurations. `experiments/run.py` pairs both algorithms with
+  identical configurations and seeds; `analysis.py` exports summaries/graphs.
+- `tests/`: policy, storage, API, parser and orchestration tests plus three opt-in
+  tests that require an actual emulator host.
+- `scripts/`: development installation, native Mint setup and service launcher.
+- `var/` (ignored): local database, raw run artifacts, installation logs/builds.
 
-- `simulation/config.py`: validates JSON parameters and produces deterministic
-  straight-line positions. Coordinates are metres; speed is metres/second.
-- `simulation/preflight.py`: read-only tool, privilege, kernel and OVS diagnostics.
-- `simulation/topology.py`: builds a controllerless OVS tree with a server,
-  APs and stations. APs bridge to a shared switch, so stations retain their IPv4
-  addresses during reassociation; no DHCP or routed subnet transition is involved.
-- `simulation/runner.py`: moves STA1, requests the nearest AP association, reads
-  the actual kernel link using `iw`, samples ping and runs concurrent UDP iperf3.
-  Other stations remain stationary in the expanded Phase 1 smoke configuration.
-  It stops its traffic processes and network in `finally` blocks.
-- `simulation/traffic.py`: parses tool output; absent RTT/RSSI is `None`.
-- `configs/`: two APs/one station and three APs/five stations, with overlapping
-  nominal coverage, channels 1/6/11, log-distance propagation and a common subnet.
-- `tests/`: synthetic unit fixtures only, never experimental evidence.
+## Measurement and evaluation rules
 
-The seed controls Python randomness; the current path contains no random choices.
-It does not guarantee deterministic wmediumd timing or kernel scheduling. The
-1 Mbps UDP workload and guided association are Phase 1 diagnostics, not the final
-configurable comparison methodology.
+Decisions distinguish modeled candidate RSSI, bandwidth estimates and actual
+current-link RTT. Missing metrics use documented neutral priors, never invented
+measurements. Whole-run receiver throughput/loss/jitter appear after iperf3
+finishes; live values remain unavailable when not measured. Interruption values
+are conservative probe-gap bounds, not precise L2 outage measurements.
 
-## Evidence and limitations
+The comparison exporter includes only completed, paired emulator runs with
+identical configuration and seed. Synthetic test-adapter results are excluded.
+It reports means, sample standard deviations, missing values and whether all
+five scenarios have at least five paired runs. It does not assume adaptive wins.
 
-Each run requires a new output directory and saves configuration, timestamped
-JSONL samples including raw `iw`/ping output, raw iperf3 JSON and an acceptance
-summary. Acceptance requires observed AP changes, successful ping on every AP,
-unchanged station IPv4, and a successful iperf3 result with nonzero throughput.
-An association request alone is not evidence of a completed handover.
-
-Ping uses one request per sampling iteration; packet loss per sample is therefore
-0% or 100%. Its RTT is not one-way latency. iperf3 UDP provides whole-run throughput,
-loss and jitter in its raw report. Ping RTT deviation is not reported as jitter.
-Samples are approximately one second apart but can slip while commands block.
-No handover interruption duration is inferred from these coarse samples. Phase 2
-must implement a continuous, sequence-numbered probe stream with documented
-resolution before reporting interruption times. Observed AP changes across a
-disconnect do not establish when reassociation completed between samples.
-
-There is no completed SSF/adaptive implementation, database, HTTP service,
-dashboard, or experimental comparison yet. Wireshark is optional for later packet
-inspection and is not needed for the Phase 1 smoke check.
+See [architecture](docs/ARCHITECTURE.md), [methodology](docs/METHODOLOGY.md),
+[demonstration procedure](docs/DEMONSTRATION.md) and
+[API reference](docs/API.md). Historical cloud/Ubuntu observations are in
+[environment.md](docs/environment.md); the current native procedure takes
+precedence over its older manual installation instructions.

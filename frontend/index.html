@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mobile Handover Monitor</title><link rel="stylesheet" href="/assets/style.css">
+<script defer src="/assets/vendor/chart.umd.js"></script><script defer src="/assets/app.js"></script></head>
+<body>
+<header><div><small>ADVANCED COMPUTER NETWORKS</small><h1>Mobile Handover Monitor</h1>
+<p>Wi-Fi mobility · measured network performance</p></div><span id="health" role="status">Connecting…</span></header>
+<nav aria-label="Pages"><a href="#topology">Live topology</a><a href="#nodes">Mobile nodes</a>
+<a href="#history">Handover history</a><a href="#comparison">Performance comparison</a></nav>
+<main>
+<section class="controls" aria-label="Experiment control">
+<label>Algorithm<select id="algorithm"><option value="ssf">Strongest Signal First</option><option value="adaptive">Adaptive</option></select></label>
+<label>Scenario<select id="scenario"><option value="normal">Normal mobility</option><option value="congested">Congested AP</option>
+<option value="high_speed">High-speed mobility</option><option value="overlap">Overlapping coverage</option><option value="multiple">Concurrent mobility</option></select></label>
+<label>Seed<input id="seed" type="number" min="0" max="2147483647" value="42"></label>
+<button id="start" type="button">Start experiment</button><button id="stop" type="button" class="secondary">Stop</button>
+</section>
+<div id="message" role="status" aria-live="polite"></div>
+<div class="selection"><label>View experiment <select id="experiment"><option value="">No experiments yet</option></select></label><span id="run-status"></span></div>
+<section id="topology" class="page"><h2>Live network topology</h2>
+<p>AP coverage, mobile positions and observed connections. Highlights show recent handover events.</p>
+<svg id="map" viewBox="-42 -45 165 95" role="img" aria-label="Wireless topology"></svg>
+<p id="freshness">Waiting for genuine emulator measurements.</p></section>
+<section id="nodes" class="page" hidden><h2>Mobile node monitoring</h2>
+<p>Throughput, loss and jitter become available from the receiver summary when a run completes.</p>
+<div class="scroll"><table><thead><tr><th>Node</th><th>AP</th><th>IPv4</th><th>RSSI (dBm)</th><th>RTT (ms)</th><th>Run loss (%)</th><th>Run throughput (Mbps)</th><th>Run jitter (ms)</th></tr></thead><tbody id="node-rows"></tbody></table></div>
+<label>Connectivity history <select id="node"><option value="sta1">STA1</option><option value="sta2">STA2</option><option value="sta3">STA3</option><option value="sta4">STA4</option><option value="sta5">STA5</option></select></label>
+<div class="chart"><canvas id="latency-chart" aria-label="Recent RTT history"></canvas></div><div id="connectivity"></div></section>
+<section id="history" class="page" hidden><h2>Handover history</h2>
+<p>Initial acquisition and disconnection events are shown too. Interruption is a conservative probe gap bound; “—” means unavailable.</p>
+<div class="scroll"><table><thead><tr><th>Time</th><th>Experiment</th><th>Algorithm</th><th>Node</th><th>From</th><th>To</th><th>Gap bound (ms)</th><th>Reason</th></tr></thead><tbody id="event-rows"></tbody></table></div></section>
+<section id="comparison" class="page" hidden><h2>Algorithm performance comparison</h2>
+<p id="comparison-status">No completed paired emulator runs yet.</p>
+<div class="scroll"><table><thead><tr><th>Scenario</th><th>Algorithm</th><th>Pairs</th><th>Mean RTT (ms)</th><th>P95 RTT (ms)</th><th>Loss (%)</th><th>Mbps</th><th>Handovers</th><th>Ping-pong</th><th>Gap (ms)</th></tr></thead><tbody id="comparison-rows"></tbody></table></div>
+<div id="comparison-charts" class="chart-grid"></div></section>
+</main><footer>Actual emulator readings only. Candidate-AP estimates are documented in the methodology. Unavailable values are shown as —.</footer>
+</body></html>

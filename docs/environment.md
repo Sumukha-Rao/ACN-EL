@@ -1,3 +1,7 @@
+> Historical onboarding record. For the current native Linux Mint workflow,
+> use [HOW_TO_RUN.md](../HOW_TO_RUN.md). The project now includes later-phase
+> source; real-host validation is still pending.
+
 # Environment and Phase 1 acceptance
 
 ## Current cloud machine (observed)

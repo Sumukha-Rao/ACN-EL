@@ -1,0 +1,18 @@
+"""Seeded, clock-driven trajectories shared by both policies."""
+import math
+import random
+
+
+def coordinates(node_index, elapsed, config):
+    last = config['spacing_m'] * (config['ap_count']-1)
+    if config['scenario'] == 'congested' and node_index == 4:
+        return config['spacing_m'], 2, 0
+    if config['scenario'] == 'overlap':
+        return config['spacing_m']/2 + 4*math.sin(elapsed*.8), node_index, 0
+    if config['scenario'] != 'multiple' and node_index > 0:
+        return min(last, node_index*config['spacing_m']/2), node_index, 0
+    phase = random.Random(config['seed']+node_index).uniform(0, 2) if node_index else 0
+    distance = max(0, elapsed-2)*config['speed_mps'] + phase
+    # Triangle wave traverses APs and returns without teleporting.
+    x = last-abs(distance % (2*last)-last)
+    return x, node_index, 0

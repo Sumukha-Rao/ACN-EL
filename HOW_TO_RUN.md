@@ -1,278 +1,171 @@
-# How to run ACN-EL
+# Run the project on Linux Mint
 
-This guide describes the code currently in this repository. Start with the
-development checks, then use an Ubuntu VM for the wireless test.
+You can run directly on your Mint PC. A VM is optional. This guide targets
+**Ubuntu-based Mint 21.x/22.x** (Ubuntu bases 22.04/24.04) on a generic Linux
+kernel. LMDE and other releases require separate validation; the installer
+refuses them rather than guessing. Real wireless execution has not been verified
+on your PC yet.
 
-## 1. What you can run today
+## 1. Download the repository
 
-The current implementation is a **Phase 1 command-line mobility smoke test**:
-
-| Component | Current behavior |
-| --- | --- |
-| Basic topology | Two access points, one station and one traffic server |
-| Expanded topology | Three access points, five stations and one traffic server |
-| Mobility | STA1 moves in a straight line and requests association with the nearest AP |
-| Traffic | STA1 sends ping requests and a concurrent 1 Mbps UDP iperf3 stream |
-| Measurements | Kernel association/RSSI from `iw`, ping RTT/loss, iperf3 report |
-| Storage | JSON and JSONL files in a new directory for each run |
-| Automated tests | Configuration, trajectory and traffic-output parser tests |
-
-The other four stations in the expanded topology remain stationary. They do not
-generate traffic in this runner. SSF/adaptive comparison, SQLite, Flask, the
-dashboard and the final experiment suite have not been implemented yet. There
-is no web address to open or Flask server to start.
-
-An **association** is a station's connection to an AP. A **handover** changes that
-AP. All APs bridge into the same Layer 2 network, allowing the station to keep its
-IPv4 address. This implements Wi-Fi mobility, without RFC 6275 Mobile IPv6.
-
-## 2. Choose where to run
-
-| Goal | Environment |
-| --- | --- |
-| Edit code and run unit tests | Linux with Python 3 and `venv`; no root required |
-| Run the actual wireless topology | Dedicated Ubuntu VM with sudo, matching kernel modules and working Open vSwitch |
-
-For the emulator, start with Ubuntu 24.04 LTS, 4 vCPUs and 4 GB RAM. This is a
-candidate configuration, not an already verified VM image. A VM simulates the
-wireless radios through `mac80211_hwsim`; a physical Wi-Fi adapter is unnecessary.
-Use the VM's terminal for all commands below. A desktop is optional because this
-runner has no graphical window.
-
-The current Codex cloud machine cannot run the topology: it lacks root/network
-capabilities, the wireless kernel module and the emulator tools. Installing
-Python dependencies or running a command with a different interpreter cannot
-provide those kernel capabilities. On Windows or macOS, use an Ubuntu VM for
-this procedure. These instructions do not establish support for WSL or Docker.
-
-## 3. Get the project and run the development checks
-
-On a fresh Ubuntu VM, install the basic development tools:
+In your Mint terminal:
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y git python3-venv python3-pip
-```
-
-Clone the repository once:
-
-```bash
+sudo apt-get install -y git
 mkdir -p "$HOME/projects"
 cd "$HOME/projects"
 git clone https://github.com/Sumukha-Rao/ACN-EL.git
 cd ACN-EL
 ```
 
-If you already have a checkout, use its directory instead of cloning over it.
-All project commands below assume your current directory is `ACN-EL`.
+For an existing clone, enter its directory and update it without overwriting
+local work. Run the remaining commands from the repository root.
+
+## 2. Install once
+
+```bash
+bash scripts/install-mint.sh
+```
+
+Run as your normal user and enter your sudo password when requested. The script:
+
+1. Detects Mint's Ubuntu base and checks the supported release.
+2. Installs build tools, ping, iperf3, OVS and matching wireless kernel modules.
+3. Loads `mac80211_hwsim` and starts Open vSwitch.
+4. Creates `.venv` for Flask/analysis/tests and runs automated tests.
+5. Builds pinned Mininet-WiFi source with wmediumd into a separate emulator
+   environment, using a local Ubuntu-base installer adaptation.
+6. Checks emulator prerequisites.
+
+It does not edit `/etc/os-release`, replace `/usr/bin/python`, disable TLS or
+install dashboard packages into system Python. System networking tools such as
+hostapd/wpa_supplicant and wmediumd are installed by upstream; use a VM instead
+if you prefer to isolate these system changes. The emulator setup can take
+several minutes and needs Internet access. On failure, stop and inspect the
+error; no successful-install marker is written until the build finishes.
+
+The successful installation is reused on later runs. Installation logs and
+upstream builds are retained under `var/`. The fixed source revision is
+`90c2d1df56fe11aa49ef07cf86fd166e842e8761`; its transitive dependencies are not
+all pinned by upstream. Record tool versions with experimental results.
+
+## 3. Start the project
+
+```bash
+bash scripts/start-mint.sh
+```
+
+The launcher reloads the wireless module if needed, starts OVS, validates
+prerequisites, and starts the privileged worker plus the unprivileged dashboard.
+On **your PC**, open **http://127.0.0.1:5000**. Keep the terminal open.
+
+- Select **SSF** or **Adaptive**, a scenario and a seed.
+- Click **Start experiment**. The request queues first, then the worker starts it.
+- Watch topology and station RTT/RSSI; switch to event history for actual link changes.
+- A default run takes approximately 45–60 seconds plus setup/cleanup.
+- Throughput, packet loss and UDP jitter become available after the traffic run
+  finishes. Unmeasured values display `—`.
+- Click **Stop** to stop an experiment; partial runs are excluded from comparisons.
+- Press **Ctrl+C in the launch terminal** to stop the services and clean up.
+
+Run one experiment at a time. The worker is the only owner of the emulator;
+Flask never executes privileged commands from an HTTP request. Keep the web
+application bound to loopback as supplied.
+
+### Optional: basic topology acceptance first
+
+With the dashboard launcher stopped, run the original two-AP/one-station check:
+
+```bash
+sudo .emulator-venv/bin/python -m simulation.runner \
+  --config configs/basic.json --output var/basic-001
+python3 -m json.tool var/basic-001/summary.json
+```
+
+Require `"passed": true` and exit status 0. This checks observed AP changes,
+ping success on both APs, stable IPv4 and nonzero iperf3 throughput. Output paths
+must be new; use `var/basic-002` for a retry. The expanded smoke configuration
+is `configs/expanded.json`. Preserve failed artifacts when diagnosing problems.
+
+## 4. Run the complete experiment matrix
+
+Stop the dashboard launcher first so its worker releases the database lock:
+
+```bash
+sudo -g "$(id -gn)" sh -c 'umask 0002; exec "$@"' sh \
+  "$PWD/.emulator-venv/bin/python" -m experiments.run
+```
+
+This runs five scenarios × two algorithms × five repetitions = **50 genuine
+experiments**, taking roughly an hour including setup/cleanup. Each pair uses
+identical trajectories, traffic, settings and seed; order alternates between
+repetitions. Failures stop the matrix and are stored with an error, not converted
+into successful measurements. Re-running the matrix appends runs; analysis uses
+the first successful run for each algorithm/configuration/seed and reports ignored
+duplicates. A plan can be inspected without privileges or executing experiments:
+
+```bash
+.venv/bin/python -m experiments.run --plan
+```
+
+After real runs complete, export results to a **new** directory:
+
+```bash
+MPLCONFIGDIR="$PWD/var/matplotlib" .venv/bin/python -m experiments.analysis \
+  --db var/monitor.sqlite3 --output var/comparison-001
+```
+
+Read `REPORT.md`, `comparison.json`, `comparison.csv` and the PNG graphs. If no
+paired runs exist, the exporter creates an explicit no-results report instead of
+inventing charts. The dashboard comparison page also reads completed paired runs.
+
+## 5. Test and inspect
 
 ```bash
 bash scripts/setup-dev.sh
+# Real network tests ONLY after emulator setup, with other experiments stopped:
+sudo env ACN_RUN_EMULATOR=1 .emulator-venv/bin/python -m pytest -q tests/test_real_emulator.py
 ```
 
-This creates `.venv`, installs `requirements-dev.txt` and runs pytest. The
-expected result for the current source is **9 passed**. To rerun the tests:
+The normal suite runs without root and skips the three real emulator tests. Those
+opt-in tests fail when requested prerequisites are absent. Tests using synthetic
+fixtures stay in temporary databases, and the test adapter is labeled `test`.
 
-```bash
-.venv/bin/python -m pytest -q
-```
+The shared database is `var/monitor.sqlite3`; each real experiment saves raw ping
+logs and receiver traffic reports under `var/runs/experiment-<id>/`. Table records
+include UTC timestamps, actual observations and decision candidate provenance.
+See [API reference](docs/API.md) for inspecting results programmatically.
 
-You do not need to activate the virtual environment when using its full Python
-path. Run these development commands as your normal user. The tests use
-synthetic fixtures; passing them does not verify a wireless handover.
+## 6. Troubleshooting
 
-## 4. Install the emulator on the Ubuntu VM
-
-This is a system installation performed once per VM. The upstream installer
-builds dependencies and may take several minutes. Do not continue if it fails.
-
-```bash
-sudo apt-get install -y iproute2 iputils-ping iperf3 iw kmod \
-  openvswitch-switch "linux-modules-extra-$(uname -r)"
-mkdir -p "$HOME/acn-deps"
-cd "$HOME/acn-deps"
-git clone https://github.com/intrig-unicamp/mininet-wifi.git
-cd mininet-wifi
-git checkout 90c2d1df56fe11aa49ef07cf86fd166e842e8761
-sudo PYTHON=python3 bash util/install.sh -Wlnfv
-sudo modprobe mac80211_hwsim
-sudo systemctl start openvswitch-switch
-```
-
-The commit above is the Mininet-WiFi source revision inspected for this project.
-Its upstream installer supplies Mininet-WiFi, Mininet, wmediumd and related
-tools. It also fetches other dependencies, so this commit does not pin every
-system/build dependency. The VM installation commands have **not** been executed
-in the current cloud environment.
-
-If `linux-modules-extra-$(uname -r)` is unavailable, check whether you are using
-an Ubuntu generic kernel. Install a supported kernel and its matching modules,
-reboot, then repeat the module check. Do not install a module for an unrelated
-kernel version. See [environment details](docs/environment.md) for more context.
-
-Return to your project checkout:
-
-```bash
-cd "$HOME/projects/ACN-EL"
-sudo python3 -m simulation.preflight
-```
-
-**Every reported value must be `true`**, and the command must exit with status
-0. The preflight checks imports, commands, root, network capabilities, the loaded
-wireless module and the OVS service. It exits with status 2 if anything is missing.
-Resolve missing prerequisites before starting a run.
-
-Use `sudo python3` for the emulator: the upstream installer targets system Python.
-Use `.venv/bin/python` for pytest. The development venv is not configured to expose
-the system-installed Mininet modules.
-
-## 5. Run the basic mobility test first
-
-From the `ACN-EL` directory:
-
-```bash
-sudo python3 -m simulation.runner \
-  --config configs/basic.json \
-  --output experiments/results/basic-001
-```
-
-The runner builds the network, starts traffic, moves STA1 from AP1 towards AP2,
-samples the connection and stops its processes/network when finished. With the
-default settings, allow roughly half a minute plus setup and cleanup time.
-There is no interactive Mininet CLI in this runner. Wait for it to finish and
-print its summary.
-
-Successful acceptance requires all of the following:
-
-- At least one observed AP change.
-- At least one successful ping while associated with each AP.
-- A stable station IPv4 address throughout the samples.
-- A successful iperf3 command with a nonzero reported throughput.
-
-The summary must contain `"passed": true`, and the runner must exit with status
-0. Exit status 1 means the acceptance conditions failed. Status 2 covers handled
-setup/configuration errors; an unexpected exception can also produce status 1
-and a traceback. A missing summary means the run did not reach its acceptance
-report, so inspect the terminal output and any partial files.
-
-Do not rerun into `basic-001`: the output directory must not exist beforehand.
-Use `basic-002`, `basic-003`, etc. Preserve failed runs for diagnosis.
-
-## 6. Inspect the measurements
-
-For the basic run above:
-
-```bash
-python3 -m json.tool experiments/results/basic-001/summary.json
-python3 -m json.tool experiments/results/basic-001/iperf-client.json
-```
-
-Files written by a completed run:
-
-| File | Purpose |
+| Problem | Action |
 | --- | --- |
-| `config.json` | Configuration used for this run |
-| `samples.jsonl` | One JSON object per observation, including raw `iw` and ping output |
-| `iperf-server.log` | Traffic server output and startup errors |
-| `iperf-client.json` | Full iperf3 traffic report, or failure output |
-| `summary.json` | Acceptance result, sample count and reported traffic summary |
+| Unknown Mint release / LMDE | Inspect `cat /etc/os-release`. The automatic route supports Ubuntu-based Mint 21/22; do not override the release blindly. |
+| Kernel module package is missing | Check `uname -r`. Install a supported generic Mint/Ubuntu kernel and matching extra modules through Mint Update Manager, reboot, then retry. |
+| `modprobe mac80211_hwsim` fails | Check the command error, matching modules and `sudo dmesg`. Do not disable Secure Boot or module verification as a generic workaround. |
+| Emulator build fails | Read `var/install-emulator.log` and the terminal output. A retry creates a fresh build directory and preserves the prior failure. |
+| Worker will not start | Run `sudo .emulator-venv/bin/python -m simulation.preflight`; every check must be true. Read `var/worker.log`. |
+| Dashboard starts with worker offline | Ensure only one launcher/worker is running and inspect its log. The API deliberately rejects Start while the worker is unavailable. |
+| Port 5000 already used | Stop the conflicting program. For a dashboard-only manual run, use `.venv/bin/python -m backend.app --port 5001`. |
+| `No module named simulation` | Run from the repository root with `-m`, not by executing an individual Python file. |
+| `No module named mn_wifi` | Use `.emulator-venv/bin/python` for the worker, not the dashboard `.venv`; confirm installation completed. |
+| `Permission denied` for SQLite | Stop both services; check ownership/group of `var` and its database/WAL files. Launcher uses your group and group-writable files. Do not solve this by running Flask as root. |
+| Abandoned experiment after a crash | Stop all workers/matrices. On this idle host, run `sudo .emulator-venv/bin/python -m simulation.worker --recover`, then restart. This marks abandoned jobs failed. |
+| Association or traffic failure | Inspect the experiment error, stored raw `iw` data in `network_metrics.raw`, ping logs and both iperf reports. Do not replace missing readings with random values. |
+| Output folder already exists | Choose a fresh output path; existing results are preserved. |
 
-Use this optional reader to display station movement and observed connections:
+If a hard-killed run leaves Mininet state behind, `sudo mn -c` is a manual
+recovery tool **only after other Mininet work is stopped**; it can disrupt other
+simulations. Normal cleanup is handled by the worker.
 
-```bash
-python3 - experiments/results/basic-001/samples.jsonl <<'PY'
-import json
-import sys
+## Scope and interpretation
 
-print('elapsed_s  AP       IPv4           RSSI_dBm  RTT_ms  loss_pct')
-with open(sys.argv[1]) as stream:
-    for line in stream:
-        row = json.loads(line)
-        print(f"{row['elapsed_s']:9.1f}  {str(row['observed_ap']):7}  "
-              f"{row['ip_address']:13}  {str(row['rssi_dbm']):8}  "
-              f"{str(row['latency_ms']):6}  {row['packet_loss_pct']}")
-PY
-```
+The dashboard reflects actual emulator observations. Candidate RSSI and bandwidth
+are documented estimates available before decisions; absent candidate RTT/loss
+receive neutral scoring priors. RTT is round-trip latency. UDP receiver loss is
+reported at run completion. Probe-gap bounds include sampling delay and are not
+precise handover-outage measurements. See [methodology](docs/METHODOLOGY.md).
 
-`requested_ap` records the association request; `observed_ap` comes from matching
-the actual `iw` BSSID to an AP. Check the observed value when verifying handovers.
-`null`/`None` means unavailable, not zero. Ping RTT is round-trip latency in ms.
-Each sample sends one ping, so its loss is 0% or 100%. Whole-run UDP throughput,
-loss and jitter are in the iperf3 report. Throughput there is in bits/second;
-divide by 1,000,000 for Mbps.
-
-Samples are approximately one second apart and can be delayed by commands.
-They do not establish millisecond handover interruption duration. The current
-runner does not measure or claim that duration.
-
-## 7. Run the expanded topology after basic acceptance passes
-
-```bash
-sudo python3 -m simulation.runner \
-  --config configs/expanded.json \
-  --output experiments/results/expanded-001
-python3 -m json.tool experiments/results/expanded-001/summary.json
-```
-
-Allow roughly one minute plus setup and cleanup. STA1 crosses all three APs.
-The same acceptance checks apply, including successful ping on each AP. The
-presence of five stations does not make this a simultaneous-mobility experiment.
-
-## 8. Configuration and reruns
-
-| Parameter | Default | Meaning |
-| --- | --- | --- |
-| `ap_count` | 2 basic / 3 expanded | APs along the x-axis |
-| `station_count` | 1 basic / 5 expanded | Stations created |
-| `subnet` | `10.0.0.0/24` | Shared IPv4 network; server `.1`, stations `.2` onward |
-| `spacing_m` | 40 | Distance between adjacent APs in metres |
-| `range_m` | 35 | Nominal AP coverage radius in metres |
-| `speed_mps` | 2 | STA1 speed in metres/second |
-| `sample_seconds` | 1 | Target interval; must be at least one second |
-| `propagation_exponent` | 3 | Log-distance signal propagation exponent |
-| `seed` | 42 | Python random seed; does not fix all kernel/wmediumd timing |
-
-To try another configuration, copy a supplied JSON file and pass its path with
-`--config`. Keep positive numeric values and overlapping nominal coverage
-(`2 * range_m > spacing_m`). The runner uses guided nearest-AP requests; this
-does not compare SSF with adaptive decisions. Traffic rate is currently fixed
-in `simulation/runner.py`, not exposed in JSON.
-
-## 9. Troubleshooting
-
-| Symptom | Check or action |
-| --- | --- |
-| `No module named simulation` | Run from the checkout root with `python3 -m simulation.runner`, rather than executing `simulation/runner.py` directly. |
-| `No module named pytest` | Run `bash scripts/setup-dev.sh`, then use `.venv/bin/python -m pytest`. |
-| `python:mininet` or `python:mn_wifi` is false under sudo | Check `sudo python3 -c 'import mininet, mn_wifi'`; confirm the upstream installation completed for that interpreter. |
-| `root`, `CAP_NET_ADMIN` or `CAP_NET_RAW` is false | Use sudo on the Ubuntu VM. A restricted cloud container requires a different host; sudo alone cannot supply excluded capabilities. |
-| `kernel:hwsim_loaded` is false | Run `sudo modprobe mac80211_hwsim`; resolve missing/mismatched kernel modules. Repeat after reboot if necessary. |
-| `service:ovs` is false | Run `sudo systemctl status openvswitch-switch` and `sudo ovs-vsctl show`; start or repair the service. |
-| A `command:*` check is false | Install that tool; inspect upstream installer errors for hostapd/wmediumd. |
-| Output directory already exists | Choose a fresh `--output` path. |
-| No association change or failed ping | Inspect `iw_raw`, `observed_ap`, positions, signal and ping errors in `samples.jsonl`. Verify the module, OVS and AP setup. |
-| iperf3 fails or JSON cannot be parsed | Read both iperf files and the terminal traceback; failure output or an interrupted run may not be valid JSON. |
-| Files are owned by root | The emulator ran under sudo. Read with sudo if needed; change ownership only for your specific result directory when you need to edit it. |
-
-Run only one experiment at a time on the dedicated VM. Normal completion and
-handled errors attempt cleanup. If a killed run leaves interfaces or processes
-behind, stop other Mininet work before using the manual recovery command:
-
-```bash
-sudo mn -c
-```
-
-That command can disrupt other Mininet networks on the host. Do not delete old
-result directories merely to make a failed run appear successful. Result files
-are ignored by Git; retain them locally for later validation.
-
-## 10. What was verified for this guide
-
-The repository's setup script, nine unit tests, runner help and read-only
-preflight were executed in the cloud environment. The unit tests passed;
-preflight exited 2 because emulator prerequisites are missing. Ubuntu installation,
-actual mobility, association changes and traffic acceptance remain unverified.
-
-Once both VM runs pass, retain their output and record OS/kernel/tool versions.
-That evidence unblocks monitoring and database work in Phase 2. The remaining
-project checklist is in [README.md](README.md).
+The full project code is present, but genuine wireless acceptance and performance
+results remain pending execution on a suitable host. See [validation](docs/VALIDATION.md).
