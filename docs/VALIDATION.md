@@ -1,6 +1,21 @@
 # Validation status
 
-## Executed in the cloud development environment
+## Linux Mint workspace review, November 18, 2026
+
+- The unprivileged suite passed 112 tests. Three opt-in wireless tests were
+  skipped. Preflight found the emulator packages and executables. The review
+  process lacked root and network capabilities, hwsim was unloaded, and the
+  OVS service check did not pass.
+- A headless Chrome check exercised all four dashboard views, keyboard
+  placement, queuing and stopping in an isolated database, and a 390 px viewport.
+- A copy of the local database contained seven completed historical runs.
+  Three used interactive movement. The remaining runs yielded zero eligible
+  pairs, so the exporter produced its empty-comparison report.
+- The matrix CLI generated 50 jobs in 25 matched pairs. Validation of the
+  revised IP observations, handover timing and process cleanup on a privileged
+  host remains pending.
+
+## Earlier checks in the cloud development environment
 
 - Python development dependencies installed successfully.
 - 35 automated tests passed: scoring, decision persistence/cooldown, detection,

@@ -4,9 +4,8 @@ import json
 from pathlib import Path
 import sqlite3
 import time
-from urllib.parse import urlparse
 
-from flask import Flask, jsonify, request, send_from_directory
+from flask import Flask, abort, jsonify, request, send_from_directory
 from werkzeug.exceptions import HTTPException
 
 from backend.database import Database, utcnow
@@ -14,19 +13,34 @@ from experiments.analysis import comparisons, result
 from experiments.scenarios import NAMES, configuration
 
 FRONTEND = Path(__file__).resolve().parents[1]/'frontend'
+MAX_EXPERIMENT_ID = 2**63 - 1
 
 
-def create_app(database_path='var/monitor.sqlite3'):
+def valid_id(value):
+    return type(value) is int and 1 <= value <= MAX_EXPERIMENT_ID
+
+
+def decimal_parameter(value, maximum, message):
+    digits = value.lstrip('0')
+    if not digits.isascii() or not digits.isdecimal() or len(digits) > len(str(maximum)):
+        abort(400, message)
+    number = int(digits)
+    if number > maximum:
+        abort(400, message)
+    return number
+
+
+def create_app(database_path='var/monitor.sqlite3', output=None):
     app = Flask(__name__, static_folder=None)
     app.config.update(MAX_CONTENT_LENGTH=4096)
-    database = Database(database_path)
+    database = Database(database_path, history_output=output or Path(database_path).parent/'runs')
     app.extensions['database'] = database
 
     @app.before_request
     def local_request():
         if request.method == 'POST':
             origin = request.headers.get('Origin')
-            if origin and urlparse(origin).netloc != request.host:
+            if origin and origin != request.host_url.rstrip('/'):
                 return jsonify(error='Cross-origin control requests are forbidden'),403
             if not request.is_json:
                 return jsonify(error='Use application/json'),415
@@ -40,28 +54,24 @@ def create_app(database_path='var/monitor.sqlite3'):
         if value is None:
             rows = database.query('SELECT experiment_id FROM experiments ORDER BY experiment_id DESC LIMIT 1')
             return rows[0]['experiment_id'] if rows else -1
-        if not value.isdecimal() or int(value)<1:
-            from flask import abort
-            abort(400,'experiment_id must be a positive integer')
-        return int(value)
+        return decimal_parameter(value, MAX_EXPERIMENT_ID, 'experiment_id must be a valid positive integer')
 
     def limit():
         value = request.args.get('limit','200')
-        if not value.isdecimal() or not 1<=int(value)<=2000:
-            from flask import abort
-            abort(400,'limit must be between 1 and 2000')
-        return int(value)
+        return decimal_parameter(value, 2000, 'limit must be between 1 and 2000')
 
     def node_rows():
         experiment_id = experiment_filter()
-        return database.query('''SELECT n.*,m.ap_id,m.timestamp,m.x_position,m.y_position,m.rssi,
+        return database.query('''SELECT n.node_id,n.name,
+            COALESCE(json_extract(m.raw,'$.ip_address'),n.ip_address) AS ip_address,
+            m.ap_id,m.timestamp,m.x_position,m.y_position,m.rssi,
             m.latency_ms,m.jitter_ms,m.packet_loss_pct,m.throughput_mbps,m.experiment_id,
             t.throughput_mbps AS run_throughput_mbps,t.jitter_ms AS run_jitter_ms,
             t.packet_loss_pct AS run_packet_loss_pct
             FROM nodes n JOIN network_metrics m ON m.node_id=n.node_id
             LEFT JOIN traffic_results t ON t.node_id=n.node_id AND t.experiment_id=m.experiment_id
             WHERE m.metric_id=(SELECT MAX(metric_id) FROM network_metrics WHERE node_id=n.node_id AND experiment_id=?)
-            ORDER BY n.node_id''',(experiment_id,))
+            ORDER BY CAST(substr(n.node_id,4) AS INTEGER)''',(experiment_id,))
 
     @app.get('/')
     def home():
@@ -113,10 +123,18 @@ def create_app(database_path='var/monitor.sqlite3'):
 
     @app.get('/api/experiments')
     def experiments():
-        return jsonify(database.query('SELECT * FROM experiments ORDER BY experiment_id DESC LIMIT ?',(limit(),)))
+        return jsonify(database.query('SELECT * FROM experiment_details ORDER BY experiment_id DESC LIMIT ?',(limit(),)))
 
-    @app.get('/api/results/<int:experiment_id>')
+    @app.get('/api/movements')
+    def movements():
+        return jsonify(database.query('''SELECT * FROM movement_commands WHERE experiment_id=?
+            ORDER BY command_id DESC LIMIT ?''', (experiment_filter(), limit())))
+
+    @app.get('/api/results/<experiment_id>')
     def results(experiment_id):
+        if not experiment_id.isdecimal():
+            abort(404)
+        experiment_id = decimal_parameter(experiment_id, MAX_EXPERIMENT_ID, 'Invalid experiment ID')
         try:
             return jsonify(result(database,experiment_id))
         except LookupError:
@@ -129,25 +147,60 @@ def create_app(database_path='var/monitor.sqlite3'):
     @app.post('/api/simulation/start')
     def start():
         data = request.get_json()
-        if not isinstance(data,dict) or set(data)-{'algorithm','scenario','random_seed'}:
-            return jsonify(error='Expected algorithm, scenario and optional random_seed'),400
+        if not isinstance(data,dict) or set(data)-{'algorithm','scenario','random_seed',
+                'station_count','mobility_mode','initial_positions'}:
+            return jsonify(error='Unexpected experiment settings'),400
         algorithm,scenario,seed = data.get('algorithm'),data.get('scenario'),data.get('random_seed',42)
         if algorithm not in ('ssf','adaptive') or scenario not in NAMES or type(seed) is not int or not 0<=seed<=2147483647:
             return jsonify(error='Invalid algorithm, scenario or seed'),400
+        try:
+            config = configuration(scenario, seed, data.get('station_count',5),
+                                   data.get('mobility_mode','automatic'), data.get('initial_positions'))
+        except (ValueError, TypeError) as exc:
+            return jsonify(error=str(exc)),400
         worker = database.query('SELECT * FROM worker_state WHERE singleton=1')
         if not worker or not worker[0]['ready'] or not 0<=time.time()-worker[0]['heartbeat_epoch']<10:
             return jsonify(error='Emulator worker is offline; start it on a host passing preflight'),503
         try:
-            experiment_id = database.enqueue(algorithm,scenario,configuration(scenario,seed),seed)
+            experiment_id = database.enqueue(algorithm,scenario,config,seed)
         except sqlite3.IntegrityError:
             return jsonify(error='An experiment is already queued or running'),409
         return jsonify(experiment_id=experiment_id,status='queued'),202
 
+    def movement_request(resume=False):
+        data = request.get_json()
+        expected = {'experiment_id'} if resume else {'experiment_id','node_id','x','y'}
+        if not isinstance(data,dict) or set(data)!=expected or not valid_id(data.get('experiment_id')):
+            return jsonify(error='Expected '+', '.join(sorted(expected))),400
+        if not resume and not isinstance(data['node_id'], str):
+            return jsonify(error='node_id must name a mobile node'),400
+        worker = database.query('SELECT * FROM worker_state WHERE singleton=1')
+        if not worker or not worker[0]['ready'] or not 0<=time.time()-worker[0]['heartbeat_epoch']<10:
+            return jsonify(error='Emulator worker is offline'),503
+        try:
+            command_id = (database.movement(data['experiment_id']) if resume else
+                          database.movement(data['experiment_id'],data['node_id'],data['x'],data['y']))
+        except LookupError as exc:
+            return jsonify(error=str(exc)),404
+        except RuntimeError as exc:
+            return jsonify(error=str(exc)),409
+        except ValueError as exc:
+            return jsonify(error=str(exc)),400
+        return jsonify(command_id=command_id,status='queued'),202
+
+    @app.post('/api/simulation/move')
+    def move():
+        return movement_request()
+
+    @app.post('/api/simulation/resume')
+    def resume():
+        return movement_request(resume=True)
+
     @app.post('/api/simulation/stop')
     def stop():
         data = request.get_json()
-        if not isinstance(data,dict) or set(data)!={'experiment_id'} or type(data['experiment_id']) is not int:
-            return jsonify(error='Expected integer experiment_id'),400
+        if not isinstance(data,dict) or set(data)!={'experiment_id'} or not valid_id(data['experiment_id']):
+            return jsonify(error='Expected a valid positive experiment_id'),400
         with database.connect() as db:
             db.execute('BEGIN IMMEDIATE')
             row = db.execute('SELECT status FROM experiments WHERE experiment_id=?',(data['experiment_id'],)).fetchone()
@@ -167,8 +220,9 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--db',default='var/monitor.sqlite3')
     parser.add_argument('--port',type=int,default=5000)
+    parser.add_argument('--output', help='Run artifact directory shared with the worker')
     parser.add_argument('--init-only',action='store_true')
     args = parser.parse_args()
-    app = create_app(args.db)
+    app = create_app(args.db, args.output)
     if not args.init_only:
         app.run(host='127.0.0.1',port=args.port,debug=False,use_reloader=False)

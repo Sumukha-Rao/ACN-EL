@@ -8,16 +8,15 @@ import random
 import subprocess
 import time
 
+from monitoring.metrics import receiver_summary
 from simulation.config import load, position
-from simulation.preflight import inspect
+from simulation.runtime import ensure_ready
 from simulation.topology import create
-from simulation.traffic import parse_link, parse_ping
+from simulation.traffic import parse_link, parse_ping, station_ipv4
 
 
 def run(config, output):
-    checks = inspect()
-    if not all(checks.values()):
-        raise RuntimeError('Preflight failed: ' + ', '.join(k for k, v in checks.items() if not v))
+    ensure_ready()
     output.mkdir(parents=True, exist_ok=False)
     (output / 'config.json').write_text(json.dumps(config, indent=2))
     random.seed(config['seed'])
@@ -27,7 +26,7 @@ def run(config, output):
     try:
         net, aps, stations, server = create(config)
         sta = stations[0]
-        initial_ip = sta.IP()
+        initial_ip = station_ipv4(sta)
         ap_macs = {ap.wintfs[0].mac.lower(): ap.name for ap in aps}
         server_log = open(output / 'iperf-server.log', 'w')
         client_log = open(output / 'iperf-client.json', 'w')
@@ -39,7 +38,7 @@ def run(config, output):
                 raise RuntimeError('iperf3 server failed; inspect iperf-server.log')
             duration = math.ceil(config['spacing_m'] * (len(aps)-1) / config['speed_mps']) + 6
             client = sta.popen(['iperf3', '-c', server.IP(), '-u', '-b', '1M',
-                               '-t', str(duration), '-J'], stdout=client_log, stderr=subprocess.STDOUT)
+                               '-t', str(duration), '-J', '--get-server-output'], stdout=client_log, stderr=subprocess.STDOUT)
             processes.append(client)
             started = time.monotonic()
             with open(output / 'samples.jsonl', 'w') as stream:
@@ -54,7 +53,7 @@ def run(config, output):
                     ping, ping_err, ping_status = sta.pexec(['ping', '-n', '-c', '1', '-W', '1', server.IP()])
                     row = {'timestamp': datetime.now(timezone.utc).isoformat(),
                            'elapsed_s': time.monotonic()-started, 'node': sta.name,
-                           'position': list(sta.position), 'ip_address': sta.IP(),
+                           'position': list(sta.position), 'ip_address': station_ipv4(sta),
                            'requested_ap': aps[target].name,
                            'iw_raw': link, 'iw_error': link_err, 'iw_status': link_status,
                            'ping_raw': ping, 'ping_error': ping_err, 'ping_status': ping_status,
@@ -67,7 +66,10 @@ def run(config, output):
             client.wait(timeout=15)
             client_log.flush()
             traffic = json.loads((output / 'iperf-client.json').read_text())
-            received = traffic.get('end', {}).get('sum_received', traffic.get('end', {}).get('sum', {}))
+            try:
+                received = receiver_summary(traffic)
+            except ValueError:
+                received = {}
             throughput = received.get('bits_per_second')
             connected = [r['observed_ap'] for r in rows if r['observed_ap']]
             transitions = sum(a != b for a, b in zip(connected, connected[1:]))

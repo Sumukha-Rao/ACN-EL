@@ -8,7 +8,7 @@ from experiments.scenarios import configuration
 from simulation.config import load
 from simulation.emulator import Emulator
 from simulation.engine import execute
-from simulation.preflight import inspect
+from simulation.runtime import ensure_ready
 from simulation.runner import run
 
 pytestmark=[pytest.mark.emulator,pytest.mark.skipif(os.environ.get('ACN_RUN_EMULATOR')!='1',
@@ -16,8 +16,7 @@ pytestmark=[pytest.mark.emulator,pytest.mark.skipif(os.environ.get('ACN_RUN_EMUL
 
 
 def require_host():
-    checks=inspect()
-    assert all(checks.values()), f'Emulator requested but prerequisites failed: {checks}'
+    ensure_ready()
 
 
 def test_basic_real_handover(tmp_path):

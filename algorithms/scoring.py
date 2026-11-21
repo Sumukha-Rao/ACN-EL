@@ -13,7 +13,7 @@ def settings(overrides=None):
     for name,value in config.items():
         if name != 'weights' and (type(value) not in (int,float) or not math.isfinite(value)):
             raise ValueError(f'{name} must be finite and numeric')
-    if any(not isinstance(v, (int, float)) or not math.isfinite(v) or v < 0 for v in config['weights'].values()):
+    if any(type(v) not in (int, float) or not math.isfinite(v) or v < 0 for v in config['weights'].values()):
         raise ValueError('Weights must be finite and nonnegative')
     if set(config['weights']) != set(DEFAULTS['weights']) or not math.isclose(sum(config['weights'].values()), 1):
         raise ValueError('Weights must sum to one')

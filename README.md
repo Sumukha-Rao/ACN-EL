@@ -6,7 +6,7 @@ bridged IPv4 subnet and retain their addresses. This is not RFC 6275 Mobile IPv6
 
 **Start here: [Linux Mint setup and run guide](HOW_TO_RUN.md).**
 A VM is optional on Ubuntu-based Linux Mint. Native setup supports Mint 21/22
-and Ubuntu 22.04/24.04; its host installation still needs validation on your PC.
+and Ubuntu 22.04/24.04. The run guide includes the host prerequisite checks.
 
 ```bash
 bash scripts/install-mint.sh   # normal user; requests sudo for system setup
@@ -15,7 +15,7 @@ bash scripts/start-mint.sh     # worker + local dashboard; Ctrl+C stops services
 
 ## Implementation and validation status
 
-| Phase | Implementation | Validation in this cloud machine |
+| Phase | Implementation | Original cloud validation |
 | --- | --- | --- |
 | 1: wireless simulation | Basic and expanded topologies; deterministic mobility; ping and UDP iperf3 | Config/parser tests pass; real wireless tests blocked |
 | 2: monitoring | Kernel BSSID/RSSI, positions/IP, continuous timestamped probes, handover detection, SQLite | Parser, detection, constraints and adapter integration tests pass |
@@ -23,11 +23,10 @@ bash scripts/start-mint.sh     # worker + local dashboard; Ctrl+C stops services
 | 4: API/dashboard | Validated lifecycle API; separate privileged worker; four responsive dashboard views | API tests and Chromium browser checks pass |
 | 5: evaluation | Five scenarios, 50-run paired matrix, statistical summaries, exportable plots/report | Plan/statistics/export tests pass; genuine matrix remains unrun |
 
-**Real emulator acceptance and final experimental conclusions remain pending.**
-This cloud host lacks root/network capabilities, kernel modules and Mininet-WiFi.
-The software has been implemented across the phases, but this does not satisfy
-all original acceptance criteria until the real runs pass. No fabricated results
-are included. See [validation status](docs/VALIDATION.md).
+**The updated emulator still needs a privileged acceptance run.** A subsequent
+Mint snapshot contained seven completed runs. None formed an eligible automatic
+SSF/adaptive pair with identical configuration and seed. The full experiment
+matrix and comparative conclusions remain pending. See the [validation status](docs/VALIDATION.md).
 
 ## Development without wireless privileges
 

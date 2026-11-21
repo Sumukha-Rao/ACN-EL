@@ -5,9 +5,20 @@
 The browser polls the unprivileged Flask API every two seconds. Flask validates
 requests and writes a queued experiment to SQLite. A separately launched local
 root worker claims the job with an immediate transaction and owns all emulator
-operations. HTTP accepts algorithm/scenario names and a bounded seed, never shell
-commands, executable paths or arbitrary configuration. Start returns 503 when the
+operations. HTTP accepts algorithm/scenario names, a bounded seed, 1–20 stations,
+and validated movement settings/coordinates, never shell commands, executable
+paths or arbitrary configuration. Start returns 503 when the
 worker heartbeat is stale and 409 while another experiment is active.
+
+Each claimed experiment (from the worker or the matrix CLI) runs in a fresh child
+process. Mininet-WiFi keeps module and class state and finds its radios by process
+ID, so a second network in the same process can reuse stale interfaces. Before
+traffic starts, every station must be associated and ping the server within 15 s,
+or the run fails at once and names the stations. Handovers wait for the old link
+to be torn down, then connect on the target AP's known frequency and BSSID,
+retrying every 2 s. Stations sit 1 m above the AP
+plane, so the log-distance model never sees a 0 m distance. A failed run keeps
+its traceback in `var/runs/experiment-N/error.log`.
 
 SQLite uses WAL, foreign keys and short transactions. A partial unique index
 allows only one queued/running/stop-requested experiment per database. A file lock
@@ -19,11 +30,13 @@ not use debug/reloader mode.
 
 ## Modules
 
-1. `simulation.topology.create`: a tree of OVS bridges, three APs, five stations
-   and a traffic server. Per-AP backhaul links use TCLink in controlled experiments.
+1. `simulation.topology.create`: a tree of OVS bridges, three APs, 1–20 stations
+   and a traffic server. Per-AP backhaul links are shaped with a `tc` token bucket on both ends after the
+   APs start. Each run reads the shaping back and records it in `tc.txt`, and the run
+   fails if a limit is missing.
 2. `simulation.emulator.Emulator`: the real adapter. It creates the network,
    updates positions, reads `iw`, launches namespaced ping/iperf3 and applies
-   policy-selected associations through `setAssociation`.
+   policy-selected associations through `iw` on the target channel and BSSID.
 3. `simulation.engine.execute`: runs movement, observations, detection, policy
    evaluation and persistence approximately once per second. Its adapter boundary
    also supports explicit test fixtures, which cannot be labeled emulator runs.
@@ -52,6 +65,10 @@ indexes. Additional tables:
 - `decisions`: every evaluated target, reason and candidate provenance.
 - `traffic_results`: per-node whole-run UDP receiver summaries and raw iperf3 JSON.
 - `worker_state`: readiness and heartbeat for admission control.
+- `movement_commands`: validated move/resume requests and timestamps recording
+  when the worker applies them. Flask never calls Mininet directly.
+- `experiment_details`: a view computing an `interactive` flag from manual
+  configuration or movement history, alongside existing experiment fields.
 
 Measurements permit NULL. Network metrics include x/y positions, raw `iw`, actual
 IP and reply RTT samples. Per-second throughput/jitter/loss remain NULL because
@@ -59,6 +76,14 @@ the implemented tool route only yields the final receiver summary. The dashboard
 labels these final values as run-level measurements. `evidence='test'` runs are
 excluded from experimental comparisons. Synthetic fixtures reside in temporary
 test databases, not the shipped database or result directory.
+
+Nodes are added before a run, so each gets its namespace, IPv4 address and traffic
+processes during normal topology setup. The UI supports initial placement and
+live pointer/touch/keyboard dragging. Moves are consumed before the worker's next
+position update; holds override scenario trajectories until Resume is requested.
+The UI marks requested targets separately from observed positions. Interactive
+runs are excluded from repeatable paired comparisons. New command tables and the
+view are created on startup without replacing saved experiments or measurements.
 
 ## Lifecycle and failure handling
 

@@ -31,7 +31,8 @@ bash scripts/install-mint.sh
 Run as your normal user and enter your sudo password when requested. The script:
 
 1. Detects Mint's Ubuntu base and checks the supported release.
-2. Installs build tools, ping, iperf3, OVS and matching wireless kernel modules.
+2. Installs build tools, ping, iperf3 and OVS. Reuses installed wireless kernel
+   modules, installing a matching extra-modules package only when needed.
 3. Loads `mac80211_hwsim` and starts Open vSwitch.
 4. Creates `.venv` for Flask/analysis/tests and runs automated tests.
 5. Builds pinned Mininet-WiFi source with wmediumd into a separate emulator
@@ -69,9 +70,41 @@ On **your PC**, open **http://127.0.0.1:5000**. Keep the terminal open.
 - Click **Stop** to stop an experiment; partial runs are excluded from comparisons.
 - Press **Ctrl+C in the launch terminal** to stop the services and clean up.
 
+In **Performance comparison**, choose a completed SSF run and a completed
+Adaptive run. The table and charts use those two runs. The dashboard keeps
+the newest five runs across both algorithms, counting all statuses. On startup
+and when a new run is queued, it removes older run records, measurements and
+raw run folders. If the worker uses a custom output directory, pass the same
+`--output` directory when starting `backend.app`.
+
 Run one experiment at a time. The worker is the only owner of the emulator;
 Flask never executes privileged commands from an HTTP request. Keep the web
 application bound to loopback as supplied.
+
+Mininet-WiFi unloads the simulated wireless module during experiment cleanup.
+The worker reloads it automatically before the next run. After updating worker
+code, restart the launcher once so the running worker uses the update.
+Each experiment runs in its own child process, so back-to-back runs start clean.
+If a run fails, the dashboard shows the error. The full traceback is in
+`var/runs/experiment-N/error.log` and in `var/worker.log`.
+
+### Add and move mobile nodes
+
+1. Before starting, choose **New experiment · arrange nodes** and use **+ Add node**
+   or the **Mobile nodes** input (1–20). Congested AP needs at least five nodes.
+2. Drag nodes on the preview to place them. This selects **Drag manually**, so
+   they keep those positions when the experiment starts. Choose **Scenario
+   movement** to use the original automatic paths instead.
+3. Start the experiment. Once its status is **running** and stations appear,
+   drag a station to move it in the emulator. It stays at the requested position.
+   You can also focus a station and use arrow keys (Shift moves a larger step).
+4. Choose **Resume scenario movement** to release all held positions. Updates
+   normally appear after the next simulation tick and dashboard refresh.
+
+Add/remove controls are locked while a run is active. Completed runs remain
+read-only. A dashed target marks a requested move until its position is observed.
+Manual/dragged runs are available in monitoring and history but are excluded from
+the automatic SSF/adaptive comparison, because their paths are user-controlled.
 
 ### Optional: basic topology acceptance first
 
@@ -93,8 +126,8 @@ is `configs/expanded.json`. Preserve failed artifacts when diagnosing problems.
 Stop the dashboard launcher first so its worker releases the database lock:
 
 ```bash
-sudo -g "$(id -gn)" sh -c 'umask 0002; exec "$@"' sh \
-  "$PWD/.emulator-venv/bin/python" -m experiments.run
+sudo -u root -g "$(id -gn)" sh -c 'umask 0002; exec "$@"' sh \
+  "$PWD/.emulator-venv/bin/python" -m experiments.run --db var/matrix.sqlite3 --output var/matrix-runs
 ```
 
 This runs five scenarios × two algorithms × five repetitions = **50 genuine
@@ -113,12 +146,12 @@ After real runs complete, export results to a **new** directory:
 
 ```bash
 MPLCONFIGDIR="$PWD/var/matplotlib" .venv/bin/python -m experiments.analysis \
-  --db var/monitor.sqlite3 --output var/comparison-001
+  --db var/matrix.sqlite3 --output var/comparison-001
 ```
 
 Read `REPORT.md`, `comparison.json`, `comparison.csv` and the PNG graphs. If no
 paired runs exist, the exporter creates an explicit no-results report instead of
-inventing charts. The dashboard comparison page also reads completed paired runs.
+inventing charts. The separate matrix database keeps the complete campaign for export.
 
 ## 5. Test and inspect
 
@@ -142,7 +175,7 @@ See [API reference](docs/API.md) for inspecting results programmatically.
 | Problem | Action |
 | --- | --- |
 | Unknown Mint release / LMDE | Inspect `cat /etc/os-release`. The automatic route supports Ubuntu-based Mint 21/22; do not override the release blindly. |
-| Kernel module package is missing | Check `uname -r`. Install a supported generic Mint/Ubuntu kernel and matching extra modules through Mint Update Manager, reboot, then retry. |
+| Kernel module package is missing | Check `modinfo mac80211_hwsim`. If it succeeds, no extra-modules package is needed; rerun the updated installer. If the module is missing and no matching package is available, install a supported generic Mint/Ubuntu kernel and matching wireless modules through Mint Update Manager, reboot, then retry. |
 | `modprobe mac80211_hwsim` fails | Check the command error, matching modules and `sudo dmesg`. Do not disable Secure Boot or module verification as a generic workaround. |
 | Emulator build fails | Read `var/install-emulator.log` and the terminal output. A retry creates a fresh build directory and preserves the prior failure. |
 | Worker will not start | Run `sudo .emulator-venv/bin/python -m simulation.preflight`; every check must be true. Read `var/worker.log`. |
@@ -167,5 +200,7 @@ receive neutral scoring priors. RTT is round-trip latency. UDP receiver loss is
 reported at run completion. Probe-gap bounds include sampling delay and are not
 precise handover-outage measurements. See [methodology](docs/METHODOLOGY.md).
 
-The full project code is present, but genuine wireless acceptance and performance
-results remain pending execution on a suitable host. See [validation](docs/VALIDATION.md).
+The updated worker needs a privileged acceptance run. Start a fresh experimental
+campaign when comparing policies across changes to measurement code. Historical
+runs used Mininet's cached IPv4 address and different probe-gap timing.
+See the [validation record](docs/VALIDATION.md).

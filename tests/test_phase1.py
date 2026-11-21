@@ -42,3 +42,33 @@ def test_actual_link_vs_disconnection():
     assert parse_link('Connected to 02:00:00:00:00:01 (on sta1-wlan0)\n signal: -55 dBm') == {
         'bssid': '02:00:00:00:00:01', 'rssi_dbm': -55}
     assert parse_link('Not connected.') == {'bssid': None, 'rssi_dbm': None}
+
+
+@pytest.mark.parametrize('signal', ['31', '+31', 'nan', '-inf', '1.2.3', '-'])
+def test_unsupported_signal_preserves_association(signal):
+    parsed = parse_link(f'Connected to 02:00:00:00:00:01\n\tsignal: {signal} dBm\n')
+    assert parsed == {'bssid': '02:00:00:00:00:01', 'rssi_dbm': None}
+
+
+@pytest.mark.parametrize('signal,expected', [('-55.5', -55.5), ('-.5', -.5), ('0', 0)])
+def test_supported_signal_unchanged(signal, expected):
+    assert parse_link(f'\tsignal: {signal} dBm')['rssi_dbm'] == expected
+
+
+def test_station_ip_reads_the_namespace_and_detects_missing_address():
+    from types import SimpleNamespace
+    from simulation.traffic import station_ipv4
+
+    addresses = [{'family': 'inet', 'local': '10.0.0.4', 'secondary': True},
+                 {'family': 'inet', 'local': '10.0.0.3'}]
+
+    def read_address(command):
+        assert command == ['ip', '-j', '-4', 'addr', 'show', 'dev', 'sta1-wlan0']
+        return json.dumps([{'addr_info': addresses}]), '', 0
+
+    station = SimpleNamespace(wintfs=[SimpleNamespace(name='sta1-wlan0')],
+                              pexec=read_address, IP=lambda: '10.0.0.2')
+    assert station_ipv4(station) == '10.0.0.3'
+    addresses.clear()
+    with pytest.raises(RuntimeError, match='No primary IPv4 address'):
+        station_ipv4(station)

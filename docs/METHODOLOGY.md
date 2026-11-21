@@ -54,6 +54,17 @@ all airtime effects. Every evaluation and each provenance label are stored in
 
 ## What is measured
 
+The monitor and guided smoke test read each station's primary IPv4 address with
+`ip -j -4 addr show` inside its namespace. Earlier runs logged the address
+cached by Mininet.
+
+Associated-link RSSI comes from `iw` and is stored only when finite and <= 0 dBm,
+the supported monitoring range. Positive readings can occur near an AP in the
+emulator's distance model. These, missing readings and malformed readings are
+stored as NULL and displayed as `—`; the original `iw` output and an explanation
+remain in `network_metrics.raw`. Their sign is not changed and no modeled value
+is substituted. Association and other measurements remain available.
+
 Each station runs `ping -D -O -i 0.1` in its namespace. Successful timestamped
 replies supply RTT values. Duplicate/out-of-order sequences are ignored. The API
 reports approximately one-second RTT-window means. Analysis flattens the raw
@@ -70,6 +81,15 @@ aggregation later. No sender offered rate is substituted for delivered throughpu
 The database retains per-second throughput/jitter/loss as NULL. Probe RTT deviation
 is never presented as UDP jitter.
 
+When the measurement window closes, positions and recorded handover decisions
+stop updating. If a station is disconnected and its iperf3 process is still
+waiting, the worker can reconnect it to an in-range AP at its final position
+to exchange the receiver report over TCP. These requests appear in
+`traffic-finalization.log`. RTT and handover-gap calculations exclude replies
+after the measurement window. A delayed control exchange can extend iperf3's
+receiver reporting interval, which is recorded in the raw JSON. A missing
+report still fails the run.
+
 ## Handover events and interruption
 
 `iw dev <interface> link` supplies the actual BSSID at roughly one-second
@@ -79,9 +99,10 @@ not proof of a handover. Direct or reconnect-mediated changes between distinct
 APs count as handovers; initial acquisition and reconnecting to the same AP do
 not. A→B→A within ten seconds of entering B is a ping-pong return.
 
-For a requested change that later resolves to a connected AP, the stored
+For a requested change that later resolves to its target AP, the stored
 `interruption_ms` is the gap from the last successful probe reply before the
-request to the first successful reply after the observed association timestamp.
+first attempt at that target to the first successful reply after the observed
+association timestamp. Retries preserve the start of the interval.
 This is a **conservative probe-gap bound** including ordinary probe spacing and
 up to an association-observation interval. It is not a precise L2 outage time.
 Nominal probe resolution is 100 ms, while association detection is approximately
@@ -92,8 +113,11 @@ host clock during experiments. Cooldowns/mobility use monotonic time.
 
 ## Analysis and conclusions
 
-Only `completed` runs with `evidence='emulator'` are eligible. Both algorithm runs
-must have identical canonical configuration and seed. Failed, stopped, test and
+Only `completed` runs with `evidence='emulator'` and automatic movement without
+manual move/resume commands are eligible. Interactive runs remain inspectable
+individually and are counted as excluded. Both algorithm runs must have identical
+canonical configuration (including node count) and seed. The default matrix
+remains five nodes per run. Failed, stopped, test and
 unpaired runs are excluded. The first successful run per algorithm/config/seed
 is retained and ignored duplicate IDs are reported. If you change scenario
 parameters between campaigns, use a fresh database to avoid combining variants
@@ -101,10 +125,11 @@ under a scenario label.
 
 Each metric has a mean, sample standard deviation and number of available paired
 runs. Missing values remain missing; SD requires at least two values. Error bars
-show run-to-run SD, not a confidence interval. The minimum design requires five
-paired runs for each of five scenarios; inspect counts and missing interruption
-values even when the design is marked complete. The generated report prints
-adaptive-minus-SSF differences without assuming which algorithm is superior.
+show run-to-run SD. The minimum design requires five distinct paired seeds with
+the same settings within each scenario. Inspect counts and missing interruption
+values even when the design is marked complete. For each metric, the report
+averages adaptive-minus-SSF differences over pairs where both values exist and
+gives that pair count alongside the per-policy means.
 Discuss signal degradation, congestion, delayed handovers, outages and ping-pong
 returns when interpreting actual results. Current tests do not supply experimental
 performance evidence; no real-host comparison has been run in this cloud machine.

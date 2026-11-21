@@ -5,6 +5,12 @@ import random
 
 def coordinates(node_index, elapsed, config):
     last = config['spacing_m'] * (config['ap_count']-1)
+    if config.get('mobility_mode') == 'manual':
+        xy = config.get('initial_positions', {}).get(f'sta{node_index+1}')
+        if xy is None and config['scenario'] == 'congested' and node_index == 4:
+            return config['spacing_m'], 2, 0
+        return (*xy, 0) if xy is not None else (min(last, (node_index % 5)*config['spacing_m']/2),
+                                               (node_index // 5)*8 + node_index % 5, 0)
     if config['scenario'] == 'congested' and node_index == 4:
         return config['spacing_m'], 2, 0
     if config['scenario'] == 'overlap':

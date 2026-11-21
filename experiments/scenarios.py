@@ -1,19 +1,43 @@
 """Configuration is read from versioned JSON; the API only accepts known names."""
 import json
+import math
 from pathlib import Path
-from simulation.config import load
+from simulation.config import load, validate_position, validate_station_count
 from algorithms.scoring import settings
 
 ROOT = Path(__file__).resolve().parent / 'scenarios'
 NAMES = ('normal', 'congested', 'high_speed', 'overlap', 'multiple')
 
 
-def configuration(name, seed=42):
+def configuration(name, seed=42, station_count=5, mobility_mode='automatic', initial_positions=None):
     if name not in NAMES:
         raise ValueError('Unknown scenario')
+    if type(seed) is not int or not 0 <= seed <= 2147483647:
+        raise ValueError('Seed must be an integer between 0 and 2147483647')
     config = load(ROOT / f'{name}.json')
     config['seed'] = seed
+    validate_station_count(station_count, config['subnet'])
+    if name == 'congested' and station_count < 5:
+        raise ValueError('Congested AP needs at least 5 nodes for its background traffic')
+    config['station_count'] = station_count
+    if mobility_mode not in ('automatic', 'manual'):
+        raise ValueError('Movement must be automatic or manual')
+    if mobility_mode == 'manual':
+        config['mobility_mode'] = mobility_mode
+    if initial_positions is not None:
+        if mobility_mode != 'manual' or not isinstance(initial_positions, dict):
+            raise ValueError('Initial positions require manual movement and a node-to-position object')
+        for node_id, xy in initial_positions.items():
+            if not isinstance(xy, list) or len(xy) != 2:
+                raise ValueError('Each initial position must contain x and y')
+            validate_position(config, node_id, *xy, initial=True)
+        config['initial_positions'] = initial_positions
     settings(config.get('handover'))
-    if config['duration_s'] <= 0 or config['probe_interval_s'] < .02:
-        raise ValueError('Invalid experiment timing')
+    for key in ('duration_s', 'probe_interval_s', 'evaluation_seconds', 'traffic_mbps',
+                'capacity_mbps', 'congested_link_mbps'):
+        value = config.get(key)
+        if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
+            raise ValueError(f'{key} must be finite and positive')
+    if config['probe_interval_s'] < .02:
+        raise ValueError('Probe interval must be at least 0.02 seconds')
     return config

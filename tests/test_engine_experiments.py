@@ -84,6 +84,65 @@ def test_startup_failure_cleans_up_and_releases_lifecycle(db):
     assert stored['ended_at']
 
 
+def test_positive_iw_signal_does_not_abort_experiment(db):
+    clock = Clock()
+    experiment = job(db)
+    adapter = TestAdapter(clock)
+    observe = adapter.observe
+
+    def with_transient_signal(node):
+        row = observe(node)
+        if clock.t == 2:
+            row['iw_raw'] = row['iw_raw'].replace('signal: -45', 'signal: 31')
+        return row
+
+    adapter.observe = with_transient_signal
+    assert execute(db, experiment, adapter, clock) == 'completed'
+    rows = db.query('SELECT rssi,ap_id,raw FROM network_metrics ORDER BY metric_id')
+    assert [row['rssi'] for row in rows] == [-45, -45, None, -45, -45]
+    assert rows[2]['ap_id'] == 'ap2'
+    raw = json.loads(rows[2]['raw'])
+    assert 'signal: 31 dBm' in raw['iw_raw']
+    assert 'rssi_unavailable_reason' in raw
+    assert adapter.closed
+
+
+def test_live_move_is_consumed_observed_and_released_by_worker_loop(db):
+    clock = Clock()
+    experiment = job(db)
+
+    class InteractiveAdapter(TestAdapter):
+        position = None
+        def set_position(self, node_id, x, y):
+            assert node_id == 'sta1'
+            self.position = [x, y, 0]
+        def resume_movement(self):
+            self.position = None
+        def observe(self, node_id):
+            row = super().observe(node_id)
+            row['position'] = self.position or [self.clock.t, 0, 0]
+            return row
+
+    adapter = InteractiveAdapter(clock)
+    sleep = clock.sleep
+
+    def interact(seconds):
+        sleep(seconds)
+        if clock.t == 1:
+            db.movement(experiment['experiment_id'], 'sta1', 75, -10)
+        elif clock.t == 3:
+            db.movement(experiment['experiment_id'])
+
+    clock.sleep = interact
+    assert execute(db, experiment, adapter, clock) == 'completed'
+    positions = db.query('SELECT x_position,y_position FROM network_metrics ORDER BY metric_id')
+    assert [(row['x_position'], row['y_position']) for row in positions] == [(0, 0), (75, -10), (75, -10), (3, 0), (4, 0)]
+    commands = db.query('SELECT * FROM movement_commands ORDER BY command_id')
+    assert [row['elapsed_s'] for row in commands] == [1, 3]
+    assert all(row['applied_at'] for row in commands)
+    assert db.query('SELECT interactive FROM experiment_details')[0]['interactive'] == 1
+
+
 def test_stop_request_and_evidence_guard(db):
     clock=Clock(); experiment=job(db)
     db.execute("UPDATE experiments SET status='stop_requested'")
@@ -134,3 +193,90 @@ def test_analysis_pairing_variability_and_export(db,tmp_path):
     exported=export(db,tmp_path/'charts')
     assert len(list((tmp_path/'charts').glob('*.png')))==8
     assert (tmp_path/'charts/comparison.csv').exists()
+
+
+def test_probe_gap_includes_first_attempt_and_ends_after_link_observation(db):
+    clock = Clock()
+    experiment = job(db)
+
+    class DelayedAdapter(TestAdapter):
+        def move(self, elapsed):
+            pass
+
+        def observe(self, node):
+            clock.sleep(.25)
+            return super().observe(node)
+
+        def associate(self, node, ap):
+            self.requests.append((node, ap))
+            clock.sleep(.25)
+            if len(self.requests) == 2:
+                self.ap = ap
+
+    adapter = DelayedAdapter(clock)
+    for seq, timestamp in enumerate([1000.0, 1000.4, 1002.4, 1003.1, 1003.5], 1):
+        adapter.probes['sta1'].feed(f'[{timestamp}] icmp_seq={seq} time=1 ms')
+    assert execute(db, experiment, adapter, clock) == 'completed'
+    assert len(adapter.requests) == 2
+    event, = db.query("SELECT interruption_ms FROM handover_events WHERE new_ap_id='ap2'")
+    assert event['interruption_ms'] == pytest.approx(3500)
+
+
+def test_late_stop_during_cleanup_wins_before_results_are_published(db):
+    clock = Clock()
+    experiment = job(db)
+    adapter = TestAdapter(clock)
+    client = create_app(db.path).test_client()
+
+    def stop_from_ui():
+        response = client.post('/api/simulation/stop', json={'experiment_id': experiment['experiment_id']})
+        assert response.status_code == 202
+        assert db.query('SELECT * FROM traffic_results') == []
+
+    adapter.close = stop_from_ui
+    assert execute(db, experiment, adapter, clock) == 'stopped'
+    assert db.query('SELECT * FROM traffic_results') == []
+    assert db.query('SELECT status FROM experiments') == [{'status': 'stopped'}]
+
+
+def test_report_exchange_replies_cannot_resolve_a_measured_outage(db):
+    clock = Clock()
+    experiment = job(db)
+
+    class Adapter(TestAdapter):
+        def move(self, elapsed):
+            if elapsed == 0:
+                super().move(elapsed)
+
+        def traffic_results(self):
+            clock.sleep(2)
+            self.probes['sta1'].feed(f'[{clock.time():.3f}] icmp_seq=2 time=1 ms')
+            return super().traffic_results()
+
+    assert execute(db, experiment, Adapter(clock), clock) == 'completed'
+    event, = db.query("SELECT interruption_ms FROM handover_events WHERE new_ap_id='ap2'")
+    assert event['interruption_ms'] is None
+
+
+def test_paired_difference_requires_metric_from_both_members(db):
+    for seed, values in [(42, (1, 3)), (43, (20, None)), (44, (None, 100))]:
+        for algorithm, latency in zip(('ssf', 'adaptive'), values):
+            exp = db.enqueue(algorithm, 'normal', configuration('normal', seed), seed)
+            db.metric(exp, dict(node_id='sta1', timestamp='now', elapsed_s=0, latency_ms=latency))
+            db.finish(exp, 'completed')
+    stats = comparisons(db)['paired_differences']['normal']['average_latency_ms']
+    assert stats == {'mean': 2, 'n': 1}
+    assert result(db, exp)['rtt_reply_count'] == 0
+
+
+def test_five_configuration_variants_at_one_seed_do_not_complete_design(db):
+    from experiments.scenarios import NAMES
+    for scenario in NAMES:
+        for count in range(5, 10):
+            cfg = configuration(scenario, station_count=count)
+            for algorithm in ('ssf', 'adaptive'):
+                exp = db.enqueue(algorithm, scenario, cfg, 42)
+                db.finish(exp, 'completed')
+    report = comparisons(db)
+    assert report['paired_configurations'] == 25
+    assert not report['complete_design']

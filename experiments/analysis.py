@@ -8,6 +8,7 @@ from pathlib import Path
 from statistics import mean, stdev
 
 from backend.database import Database
+from experiments.scenarios import NAMES
 
 
 def average(values):
@@ -26,14 +27,16 @@ def percentile(values, fraction):
 
 
 def result(database, experiment_id):
-    experiments = database.query('SELECT * FROM experiments WHERE experiment_id=?', (experiment_id,))
+    experiments = database.query('SELECT * FROM experiment_details WHERE experiment_id=?', (experiment_id,))
     if not experiments:
         raise LookupError('Experiment not found')
     experiment = experiments[0]
-    metrics = database.query('SELECT * FROM network_metrics WHERE experiment_id=? ORDER BY metric_id', (experiment_id,))
-    traffic = database.query('SELECT * FROM traffic_results WHERE experiment_id=? ORDER BY node_id', (experiment_id,))
+    metrics = database.query("""SELECT latency_ms, json_extract(raw,'$.rtts_ms') AS replies
+                                FROM network_metrics WHERE experiment_id=? ORDER BY metric_id""", (experiment_id,))
+    traffic = database.query('SELECT packet_loss_pct,throughput_mbps,jitter_ms FROM traffic_results WHERE experiment_id=?', (experiment_id,))
     events = database.query('SELECT * FROM handover_events WHERE experiment_id=? ORDER BY event_id', (experiment_id,))
-    rtts = [rtt for row in metrics for rtt in json.loads(row['raw']).get('rtts_ms', [])]
+    rtts = [rtt for row in metrics if row['replies'] for rtt in json.loads(row['replies'])]
+    reply_count = len(rtts)
     # Older/fixture rows may only have an aggregate RTT.
     if not rtts:
         rtts = [r['latency_ms'] for r in metrics if r['latency_ms'] is not None]
@@ -50,11 +53,11 @@ def result(database, experiment_id):
                 gaps.append(event['interruption_ms'])
             if len(node_history) >= 2 and node_history[-2][0] == ap:
                 delta = datetime.fromisoformat(event['timestamp'])-datetime.fromisoformat(node_history[-1][1])
-                if delta.total_seconds() <= 10:
+                if 0 <= delta.total_seconds() <= 10:
                     pingpong += 1
         if not node_history or node_history[-1][0] != ap:
             node_history.append((ap,event['timestamp']))
-    return {'experiment': experiment, 'sample_count': len(metrics), 'rtt_reply_count': len(rtts),
+    return {'experiment': experiment, 'sample_count': len(metrics), 'rtt_reply_count': reply_count,
             'average_latency_ms': average(rtts), 'p95_latency_ms': percentile(rtts,.95),
             'packet_loss_pct': average([r['packet_loss_pct'] for r in traffic]),
             'throughput_mbps': average([r['throughput_mbps'] for r in traffic]),
@@ -69,7 +72,8 @@ FIELDS = ('average_latency_ms','p95_latency_ms','packet_loss_pct','throughput_mb
 
 def comparisons(database):
     """Pair by scenario, seed and identical configuration, never by row order."""
-    runs = database.query("SELECT * FROM experiments WHERE status='completed' AND evidence='emulator' ORDER BY experiment_id")
+    runs = database.query("SELECT * FROM experiment_details WHERE status='completed' AND evidence='emulator' AND interactive=0 ORDER BY experiment_id")
+    excluded = database.query("SELECT COUNT(*) AS n FROM experiment_details WHERE status='completed' AND evidence='emulator' AND interactive=1")[0]['n']
     grouped = defaultdict(dict)
     duplicates = []
     for run in runs:
@@ -78,11 +82,18 @@ def comparisons(database):
         if run['algorithm'] in grouped[key]:
             duplicates.append(run['experiment_id'])
         else:
-            grouped[key][run['algorithm']] = result(database, run['experiment_id'])
-    pairs = {key: value for key,value in grouped.items() if set(value) == {'ssf','adaptive'}}
+            grouped[key][run['algorithm']] = run['experiment_id']
+    pairs = {key: {algorithm: result(database, run_id) for algorithm, run_id in ids.items()}
+             for key, ids in grouped.items() if set(ids) == {'ssf','adaptive'}}
     rows = []
+    differences = {}
     for scenario in sorted({key[0] for key in pairs}):
         selected = [pair for key,pair in pairs.items() if key[0] == scenario]
+        differences[scenario] = {}
+        for field in FIELDS:
+            deltas = [pair['adaptive'][field] - pair['ssf'][field] for pair in selected
+                      if pair['adaptive'][field] is not None and pair['ssf'][field] is not None]
+            differences[scenario][field] = {'mean': average(deltas), 'n': len(deltas)}
         for algorithm in ('ssf','adaptive'):
             row = {'scenario':scenario, 'algorithm':algorithm, 'paired_runs':len(selected)}
             for field in FIELDS:
@@ -91,9 +102,16 @@ def comparisons(database):
                 row[field+'_sd'] = stdev(values) if len(values)>1 else None
                 row[field+'_n'] = len(values)
             rows.append(row)
-    return {'groups':rows, 'paired_configurations':len(pairs),
+    design_seeds = defaultdict(set)
+    for scenario, seed, canonical in pairs:
+        config = json.loads(canonical)
+        config.pop('seed', None)
+        design_seeds[scenario, json.dumps(config, sort_keys=True)].add(seed)
+    complete = {scenario for (scenario, _), seeds in design_seeds.items() if len(seeds) >= 5}
+    return {'groups':rows, 'paired_configurations':len(pairs), 'paired_differences': differences,
+            'interactive_runs_excluded': excluded,
             'unpaired_configurations':len(grouped)-len(pairs), 'duplicate_run_ids_ignored':duplicates,
-            'complete_design': all(sum(key[0]==s for key in pairs)>=5 for s in ('normal','congested','high_speed','overlap','multiple'))}
+            'complete_design': set(NAMES) <= complete}
 
 
 def export(database, destination):
@@ -112,13 +130,18 @@ def export(database, destination):
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
+    scenarios = sorted({row['scenario'] for row in groups})
+    positions = {scenario: i*3 for i, scenario in enumerate(scenarios)}
     for field in FIELDS:
         fig, axis = plt.subplots(figsize=(11,5))
         for offset,algorithm in enumerate(('ssf','adaptive')):
             selected = [row for row in groups if row['algorithm']==algorithm and row[field] is not None]
-            axis.bar([i*3+offset for i in range(len(selected))], [r[field] for r in selected],
-                     yerr=[r[field+'_sd'] or 0 for r in selected], label=algorithm, capsize=3)
-            axis.set_xticks([i*3+.5 for i in range(len(selected))], [r['scenario'] for r in selected])
+            xs = [positions[row['scenario']] + offset for row in selected]
+            axis.bar(xs, [row[field] for row in selected], label=algorithm)
+            for x, row in zip(xs, selected):
+                if row[field+'_sd'] is not None:
+                    axis.errorbar(x, row[field], yerr=row[field+'_sd'], fmt='none', ecolor='black', capsize=3)
+        axis.set_xticks([positions[s]+.5 for s in scenarios], scenarios)
         axis.set_ylabel(field)
         axis.set_title('Paired runs: mean and sample standard deviation')
         axis.legend()
@@ -127,19 +150,21 @@ def export(database, destination):
         plt.close(fig)
     lines = ['# Measured algorithm comparison', '', f"Complete five-scenario design: {report['complete_design']}",
              '', 'Positive adaptive-minus-SSF differences mean higher values; interpret each metric separately.', '']
-    for scenario in sorted({row['scenario'] for row in groups}):
+    for scenario in scenarios:
         pair = {row['algorithm']:row for row in groups if row['scenario']==scenario}
         lines.append(f'## {scenario} ({pair["ssf"]["paired_runs"]} paired runs)')
         for field in FIELDS:
             a,b = pair['adaptive'][field],pair['ssf'][field]
-            lines.append(f'- {field}: adaptive={a}, SSF={b}, difference={a-b if a is not None and b is not None else "unavailable"}')
+            delta = report['paired_differences'][scenario][field]
+            difference = delta['mean'] if delta['n'] else 'unavailable'
+            lines.append(f'- {field}: adaptive={a}, SSF={b}, paired difference={difference} (n={delta["n"]})')
     (destination/'REPORT.md').write_text('\n'.join(lines)+'\n')
     return report
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--db',default='var/monitor.sqlite3')
+    parser.add_argument('--db',default='var/matrix.sqlite3')
     parser.add_argument('--output',required=True)
     args = parser.parse_args()
     print(json.dumps(export(Database(args.db),args.output),indent=2))

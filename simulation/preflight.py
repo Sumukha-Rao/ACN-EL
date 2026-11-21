@@ -10,7 +10,7 @@ import subprocess
 def inspect():
     checks = {f"python:{m}": importlib.util.find_spec(m) is not None
               for m in ("mininet", "mn_wifi")}
-    for command in ("iw", "ip", "ping", "iperf3", "wmediumd", "ovs-vsctl", "hostapd", "modprobe"):
+    for command in ("iw", "ip", "tc", "ping", "iperf3", "wmediumd", "ovs-vsctl", "hostapd", "modprobe"):
         checks[f"command:{command}"] = shutil.which(command) is not None
     status = Path('/proc/self/status').read_text()
     effective = int(next(line.split()[1] for line in status.splitlines()

@@ -13,26 +13,38 @@
 <label>Algorithm<select id="algorithm"><option value="ssf">Strongest Signal First</option><option value="adaptive">Adaptive</option></select></label>
 <label>Scenario<select id="scenario"><option value="normal">Normal mobility</option><option value="congested">Congested AP</option>
 <option value="high_speed">High-speed mobility</option><option value="overlap">Overlapping coverage</option><option value="multiple">Concurrent mobility</option></select></label>
-<label>Seed<input id="seed" type="number" min="0" max="2147483647" value="42"></label>
+<label>Seed<input id="seed" type="number" min="0" max="2147483647" value="42" required></label>
+<label>Mobile nodes<input id="station-count" type="number" min="1" max="20" value="5" required></label>
+<div class="node-actions"><button id="add-node" type="button" class="secondary">+ Add node</button>
+<button id="remove-node" type="button" class="secondary">− Remove last</button></div>
+<label>Movement<select id="movement"><option value="automatic">Scenario movement</option><option value="manual">Drag manually</option></select></label>
 <button id="start" type="button">Start experiment</button><button id="stop" type="button" class="secondary">Stop</button>
 </section>
 <div id="message" role="status" aria-live="polite"></div>
-<div class="selection"><label>View experiment <select id="experiment"><option value="">No experiments yet</option></select></label><span id="run-status"></span></div>
+<div class="selection"><label>View experiment <select id="experiment"><option value="">New experiment · arrange nodes</option></select></label><span id="run-status"></span></div>
 <section id="topology" class="page"><h2>Live network topology</h2>
 <p>AP coverage, mobile positions and observed connections. Highlights show recent handover events.</p>
-<svg id="map" viewBox="-42 -45 165 95" role="img" aria-label="Wireless topology"></svg>
+<div class="map-tools"><p id="map-help">Add nodes before starting. Drag a node to place it, then start the experiment. You can also drag nodes during a live run.</p>
+<button id="resume-movement" type="button" class="secondary" disabled>Resume scenario movement</button></div>
+<p id="movement-status" role="status" aria-live="polite">Preparing a new topology.</p>
+<svg id="map" viewBox="-42 -45 165 95" role="group" aria-label="Wireless topology. Focus a mobile node and use arrow keys to move it." aria-describedby="map-help"></svg>
 <p id="freshness">Waiting for genuine emulator measurements.</p></section>
 <section id="nodes" class="page" hidden><h2>Mobile node monitoring</h2>
 <p>Throughput, loss and jitter become available from the receiver summary when a run completes.</p>
 <div class="scroll"><table><thead><tr><th>Node</th><th>AP</th><th>IPv4</th><th>RSSI (dBm)</th><th>RTT (ms)</th><th>Run loss (%)</th><th>Run throughput (Mbps)</th><th>Run jitter (ms)</th></tr></thead><tbody id="node-rows"></tbody></table></div>
-<label>Connectivity history <select id="node"><option value="sta1">STA1</option><option value="sta2">STA2</option><option value="sta3">STA3</option><option value="sta4">STA4</option><option value="sta5">STA5</option></select></label>
+<label>Connectivity history <select id="node"></select></label>
 <div class="chart"><canvas id="latency-chart" aria-label="Recent RTT history"></canvas></div><div id="connectivity"></div></section>
 <section id="history" class="page" hidden><h2>Handover history</h2>
 <p>Initial acquisition and disconnection events are shown too. Interruption is a conservative probe gap bound; “—” means unavailable.</p>
 <div class="scroll"><table><thead><tr><th>Time</th><th>Experiment</th><th>Algorithm</th><th>Node</th><th>From</th><th>To</th><th>Gap bound (ms)</th><th>Reason</th></tr></thead><tbody id="event-rows"></tbody></table></div></section>
 <section id="comparison" class="page" hidden><h2>Algorithm performance comparison</h2>
-<p id="comparison-status">No completed paired emulator runs yet.</p>
-<div class="scroll"><table><thead><tr><th>Scenario</th><th>Algorithm</th><th>Pairs</th><th>Mean RTT (ms)</th><th>P95 RTT (ms)</th><th>Loss (%)</th><th>Mbps</th><th>Handovers</th><th>Ping-pong</th><th>Gap (ms)</th></tr></thead><tbody id="comparison-rows"></tbody></table></div>
+<p>The dashboard keeps the five newest runs. Choose one completed run from each algorithm.</p>
+<div class="controls">
+<label>SSF run<select id="compare-ssf"></select></label>
+<label>Adaptive run<select id="compare-adaptive"></select></label>
+</div>
+<p id="comparison-status" role="status"></p>
+<div class="scroll"><table><thead><tr><th>Metric</th><th id="ssf-heading">SSF</th><th id="adaptive-heading">Adaptive</th></tr></thead><tbody id="comparison-rows"></tbody></table></div>
 <div id="comparison-charts" class="chart-grid"></div></section>
 </main><footer>Actual emulator readings only. Candidate-AP estimates are documented in the methodology. Unavailable values are shown as —.</footer>
 </body></html>

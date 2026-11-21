@@ -16,9 +16,24 @@ esac
 sudo -v
 sudo apt-get update
 sudo apt-get install -y git python3-venv python3-pip python3-dev python3-setuptools \
-  build-essential iproute2 iputils-ping iperf3 iw kmod openvswitch-switch \
-  "linux-modules-extra-$(uname -r)"
-sudo modprobe mac80211_hwsim
+  build-essential iproute2 iputils-ping iperf3 iw kmod openvswitch-switch
+# Some kernels include hwsim in linux-modules and have no -extra package.
+# Check the installed module before requesting a release-specific package.
+kernel_release="$(uname -r)"
+if ! modinfo -k "$kernel_release" mac80211_hwsim >/dev/null 2>&1; then
+  module_package="linux-modules-extra-$kernel_release"
+  if ! apt-cache show "$module_package" >/dev/null 2>&1; then
+    echo "mac80211_hwsim is missing for kernel $kernel_release, and $module_package is unavailable." >&2
+    echo 'Install a supported Mint/Ubuntu kernel with matching wireless modules, reboot into it, then retry.' >&2
+    exit 2
+  fi
+  sudo apt-get install -y "$module_package"
+  if ! modinfo -k "$kernel_release" mac80211_hwsim >/dev/null 2>&1; then
+    echo "Installed $module_package, but mac80211_hwsim is still missing for kernel $kernel_release." >&2
+    exit 2
+  fi
+fi
+sudo modprobe mac80211_hwsim radios=0
 sudo systemctl start openvswitch-switch
 bash scripts/setup-dev.sh
 mkdir -p var/deps
