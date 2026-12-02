@@ -13,6 +13,29 @@ bash scripts/install-mint.sh   # normal user; requests sudo for system setup
 bash scripts/start-mint.sh     # worker + local dashboard; Ctrl+C stops services
 ```
 
+## Run with Docker Compose
+
+On a dedicated Linux host or VM with rootful Docker and Compose, run from the
+repository root:
+
+```bash
+docker compose up -d --build
+```
+
+This starts the dashboard, API and Wi-Fi experiment worker together. Open
+<http://127.0.0.1:5000> and wait for **Start experiment** to become available.
+Set `ACN_PORT` before starting to use a different local port.
+
+The host kernel must provide `mac80211_hwsim`, Open vSwitch and debugfs. The
+privileged worker loads the kernel modules and starts its own Open vSwitch
+instance. Stop any native Mininet-WiFi runs first
+because the emulator can unload `mac80211_hwsim` during cleanup.
+
+Check `/api/health` for `worker_ready: true` or view the worker logs with
+`docker compose logs worker`. To stop both services, run `docker compose down`.
+Compose keeps SQLite and experiment artifacts in a named volume across
+restarts. The native `var/` directory is independent of that volume.
+
 ## Implementation and validation status
 
 | Phase | Implementation | Original cloud validation |

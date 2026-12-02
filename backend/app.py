@@ -227,10 +227,11 @@ def create_app(database_path='var/monitor.sqlite3', output=None):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--db',default='var/monitor.sqlite3')
+    parser.add_argument('--host', default='127.0.0.1')
     parser.add_argument('--port',type=int,default=5000)
     parser.add_argument('--output', help='Run artifact directory shared with the worker')
     parser.add_argument('--init-only',action='store_true')
     args = parser.parse_args()
     app = create_app(args.db, args.output)
     if not args.init_only:
-        app.run(host='127.0.0.1',port=args.port,debug=False,use_reloader=False)
+        app.run(host=args.host,port=args.port,debug=False,use_reloader=False)
