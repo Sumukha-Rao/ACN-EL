@@ -28,6 +28,7 @@ class Emulator:
         self.bssids = {}
         self.motion_config = dict(config)
         self.manual_positions = {}
+        self.aps = []
 
     def _file(self, name):
         stream = open(self.output/name, 'w')
@@ -120,13 +121,18 @@ class Emulator:
                 sta.wintfs[0].setDisconnected(associated)
 
     def set_position(self, node_id, x, y):
+        for ap in self.aps:
+            if ap.name == node_id:
+                ap.setPosition(f'{x},{y},0')
+                return
         if node_id not in self.stations:
             raise ValueError('Unknown station')
         self.manual_positions[node_id] = (x, y, 0)
 
     def resume_movement(self):
         self.manual_positions.clear()
-        self.motion_config['mobility_mode'] = 'automatic'
+        if self.motion_config.get('mobility_mode') == 'manual':
+            self.motion_config['mobility_mode'] = 'automatic'
 
     def _link(self, sta):
         raw, error, status = sta.pexec(['iw','dev',sta.wintfs[0].name,'link'])

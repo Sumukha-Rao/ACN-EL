@@ -202,3 +202,57 @@ def test_station_can_leave_coverage_only_after_start(db):
         configuration('normal', mobility_mode='manual', initial_positions={'sta1': [-35, 35]})
     experiment = running(db)
     assert db.movement(experiment, 'sta1', -35, 35)
+
+
+@pytest.mark.parametrize('scenario', ['normal', 'congested', 'high_speed', 'overlap', 'multiple'])
+def test_variable_speeds_are_distinct_and_change_for_every_station(scenario):
+    config = configuration(scenario, station_count=20, mobility_mode='variable')
+    def speeds(t):
+        return [abs(coordinates(i, t + .001, config)[0] - coordinates(i, t, config)[0]) / .001
+                for i in range(config['station_count'])]
+    early, later = speeds(.25), speeds(1.25)
+    assert all(0 < a < b for a, b in zip(early, early[1:]))
+    assert all(0 < a < b for a, b in zip(later, later[1:]))
+    assert all(abs(a-b) > .01 for a, b in zip(early, later))
+
+
+def test_ap_layout_and_applied_moves_are_run_specific(db):
+    online(db)
+    client = client_for(db)
+    settings = {'algorithm': 'adaptive', 'scenario': 'normal', 'mobility_mode': 'variable',
+                'ap_positions': {'ap2': [48, -8]}}
+    response = client.post('/api/simulation/start', json=settings)
+    assert response.status_code == 202
+    run = response.json['experiment_id']
+    db.claim()
+    url = f'/api/access-points?experiment_id={run}'
+    def ap2():
+        ap = client.get(url).json[1]
+        return ap['x_position'], ap['y_position']
+    move = {'experiment_id': run, 'node_id': 'ap2', 'x': 56, 'y': -12}
+    queued = client.post('/api/simulation/move', json=move)
+    assert queued.status_code == 202
+    assert ap2() == (48, -8)
+    db.execute("UPDATE movement_commands SET applied_at='now' WHERE command_id=?", (queued.json['command_id'],))
+    assert ap2() == (56, -12)
+    db.finish(run, 'completed')
+    running(db)
+    assert ap2() == (56, -12)
+    assert client.get('/api/access-points').json[1]['x_position'] == 40
+
+
+def test_moving_ap_calls_emulator_and_resume_keeps_variable_speed(tmp_path):
+    adapter = Emulator(configuration('normal', mobility_mode='variable'), tmp_path)
+    updates = []
+    adapter.aps = [SimpleNamespace(name='ap1', setPosition=updates.append)]
+    adapter.set_position('ap1', 15, -7)
+    adapter.resume_movement()
+    assert updates == ['15,-7,0']
+    assert adapter.motion_config['mobility_mode'] == 'variable'
+
+
+def test_custom_ap_layout_controls_initial_coverage():
+    with pytest.raises(ValueError, match='sta1 must start within AP coverage'):
+        configuration('normal', ap_positions={'ap1': [60, 0]})
+    configuration('normal', mobility_mode='manual', initial_positions={'sta1': [-30, 30]},
+                  ap_positions={'ap1': [-25, 25]})

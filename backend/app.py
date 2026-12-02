@@ -9,6 +9,7 @@ from flask import Flask, abort, jsonify, request, send_from_directory
 from werkzeug.exceptions import HTTPException
 
 from backend.database import Database, utcnow
+from simulation.config import access_point_positions
 from experiments.analysis import comparisons, result
 from experiments.scenarios import NAMES, configuration
 
@@ -104,9 +105,16 @@ def create_app(database_path='var/monitor.sqlite3', output=None):
         if not rows:
             return jsonify([])
         config = json.loads(rows[0]['configuration'])
-        return jsonify([{'ap_id':f'ap{i+1}','ssid':f'acn-ap{i+1}',
-                         'x_position':i*config['spacing_m'],'y_position':0,'range_m':config['range_m']}
-                        for i in range(config['ap_count'])])
+        positions = access_point_positions(config)
+        moves = database.query("""SELECT c.node_id,c.x_position,c.y_position FROM movement_commands c
+            JOIN (SELECT MAX(command_id) AS id FROM movement_commands
+                  WHERE experiment_id=? AND applied_at IS NOT NULL AND node_id LIKE 'ap%'
+                  GROUP BY node_id) latest ON latest.id=c.command_id""", (experiment_id,))
+        for move in moves:
+            positions[move['node_id']] = (move['x_position'], move['y_position'])
+        return jsonify([{'ap_id': ap_id, 'ssid': f'acn-{ap_id}', 'x_position': x,
+                         'y_position': y, 'range_m': config['range_m']}
+                        for ap_id, (x, y) in positions.items()])
 
     @app.get('/api/metrics/<node_id>')
     def metrics(node_id):
@@ -148,14 +156,14 @@ def create_app(database_path='var/monitor.sqlite3', output=None):
     def start():
         data = request.get_json()
         if not isinstance(data,dict) or set(data)-{'algorithm','scenario','random_seed',
-                'station_count','mobility_mode','initial_positions'}:
+                'station_count','mobility_mode','initial_positions','ap_positions'}:
             return jsonify(error='Unexpected experiment settings'),400
         algorithm,scenario,seed = data.get('algorithm'),data.get('scenario'),data.get('random_seed',42)
         if algorithm not in ('ssf','adaptive') or scenario not in NAMES or type(seed) is not int or not 0<=seed<=2147483647:
             return jsonify(error='Invalid algorithm, scenario or seed'),400
         try:
             config = configuration(scenario, seed, data.get('station_count',5),
-                                   data.get('mobility_mode','automatic'), data.get('initial_positions'))
+                                   data.get('mobility_mode','automatic'), data.get('initial_positions'), data.get('ap_positions'))
         except (ValueError, TypeError) as exc:
             return jsonify(error=str(exc)),400
         worker = database.query('SELECT * FROM worker_state WHERE singleton=1')
@@ -173,7 +181,7 @@ def create_app(database_path='var/monitor.sqlite3', output=None):
         if not isinstance(data,dict) or set(data)!=expected or not valid_id(data.get('experiment_id')):
             return jsonify(error='Expected '+', '.join(sorted(expected))),400
         if not resume and not isinstance(data['node_id'], str):
-            return jsonify(error='node_id must name a mobile node'),400
+            return jsonify(error='node_id must name a station or access point'),400
         worker = database.query('SELECT * FROM worker_state WHERE singleton=1')
         if not worker or not worker[0]['ready'] or not 0<=time.time()-worker[0]['heartbeat_epoch']<10:
             return jsonify(error='Emulator worker is offline'),503

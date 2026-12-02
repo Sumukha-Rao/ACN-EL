@@ -3,6 +3,8 @@ import ipaddress
 import math
 import re
 
+from simulation.config import access_point_positions
+
 
 def capacity(config, index):
     congested = config.get('scenario') == 'congested' and index == 1
@@ -67,17 +69,24 @@ def create(config):
             # solely to our controller; wmediumd position updates still run.
             pass
 
-    net = Mininet_wifi(controller=None, accessPoint=OVSBridgeAP,
+    class ControlledAP(OVSBridgeAP):
+        def configLinks(self):
+            # Moving an AP also calls configLinks. The controller handles handovers.
+            pass
+
+    net = Mininet_wifi(controller=None, accessPoint=ControlledAP if config.get('controlled') else OVSBridgeAP,
                        allAutoAssociation=not config.get('controlled', False),
                        switch=OVSBridge, link=wmediumd, wmediumd_mode=interference)
     try:
         subnet = ipaddress.ip_network(config['subnet'])
         server = net.addHost('server', ip=f'{subnet[1]}/{subnet.prefixlen}')
         switch = net.addSwitch('s1')
-        aps = [net.addAccessPoint(f'ap{i+1}', ssid=f'acn-ap{i+1}', mode='g',
+        positions = access_point_positions(config)
+        aps = [net.addAccessPoint(ap_id, ssid=f'acn-{ap_id}', mode='g',
                                  channel=str((1, 6, 11)[i]),
-                                 position=f'{i * config["spacing_m"]},0,0',
-                                 range=config['range_m']) for i in range(config['ap_count'])]
+                                 position=f'{x},{y},0',
+                                 range=config['range_m'])
+               for i, (ap_id, (x, y)) in enumerate(positions.items())]
         stations = [net.addStation(f'sta{i+1}', ip=f'{subnet[i+2]}/{subnet.prefixlen}',
                                    cls=ControlledStation if config.get('controlled') else Station,
                                    position=f'0,{i},{1 if config.get("controlled") else 0}')

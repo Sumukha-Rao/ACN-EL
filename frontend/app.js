@@ -3,7 +3,7 @@ const $ = id => document.getElementById(id);
 const fmt = v => v === null || v === undefined ? '—' : typeof v === 'number' ? Number(v.toFixed(2)).toString() : String(v);
 const activeStates = ['queued', 'running', 'stop_requested'];
 let selected = '', experiments = [], busy = false, refreshAgain = false, starting = false;
-let latencyChart = null, comparisonCharts = [], comparisonKey = null, workerReady = false, firstPoll = true, draftPositions = {}, drag = null, keyboardFocus = false;
+let latencyChart = null, comparisonCharts = [], comparisonKey = null, workerReady = false, firstPoll = true, draftPositions = {}, draftApPositions = {}, drag = null, keyboardFocus = false;
 let view = {nodes: [], aps: [], config: null, run: null};
 const pendingMoves = new Map();
 
@@ -57,15 +57,21 @@ function preview() {
   const nodes = Array.from({length: config.station_count}, (_, index) => {
     const id = `sta${index + 1}`;
     const fallback = $('scenario').value === 'congested' && index === 4 ? [40, 2] : [(index % 5) * 20, Math.floor(index / 5) * 8 + index % 5];
-    const xy = draftPositions[id] || fallback;
+    const xy = $('movement').value === 'variable'
+      ? [(index % 5) * config.spacing_m / 2, index]
+      : draftPositions[id] || fallback;
     return {node_id: id, name: `STA${index + 1}`, x_position: xy[0], y_position: xy[1], ap_id: null};
   });
-  const aps = Array.from({length: 3}, (_, index) => ({ap_id: `ap${index + 1}`, x_position: index * 40, y_position: 0, range_m: 35}));
+  const aps = Array.from({length: config.ap_count}, (_, index) => {
+    const ap_id = `ap${index + 1}`;
+    const [x, y] = draftApPositions[ap_id] || [index * config.spacing_m, 0];
+    return {ap_id, x_position: x, y_position: y, range_m: config.range_m};
+  });
   view = {nodes, aps, config, run: null};
   topology(aps, nodes, []);
   $('run-status').textContent = `New experiment · ${config.station_count} mobile nodes`;
   $('freshness').textContent = 'Topology preview. Measurements appear after you start an experiment.';
-  $('map-help').textContent = 'Add nodes before starting. Drag to place them (this selects Drag manually). During a run, drag any node to move it in the simulation.';
+  $('map-help').textContent = 'Drag an access point by its square or label. Dragging a station before starting selects manual movement.';
 }
 function svg(tag, attributes, text, parent = $('map')) {
   const element = document.createElementNS('http://www.w3.org/2000/svg', tag);
@@ -83,17 +89,15 @@ function topology(aps, nodes, events) {
     svg('line', {x1: x, y1: box.bottom, x2: x, y2: box.top, class: 'map-axis'});
     svg('text', {x, y: box.top + 5, class: 'map-scale', 'text-anchor': 'middle'}, `${x} m`);
   }
-  for (const ap of aps) svg('circle', {cx: ap.x_position, cy: ap.y_position, r: ap.range_m, class: 'coverage'});
+  for (const ap of aps) svg('circle', {cx: ap.x_position, cy: ap.y_position, r: ap.range_m, class: 'coverage', 'data-coverage': ap.ap_id});
   for (const node of nodes) {
     const ap = aps.find(a => a.ap_id === node.ap_id);
     if (ap) svg('line', {x1: node.x_position, y1: node.y_position, x2: ap.x_position, y2: ap.y_position,
-      class: 'connection', 'data-link-node': node.node_id});
+      class: 'connection', 'data-link-node': node.node_id, 'data-link-ap': ap.ap_id});
   }
-  for (const ap of aps) {
-    svg('rect', {x: ap.x_position - 2, y: ap.y_position - 2, width: 4, height: 4, rx: .5, class: 'ap'});
-    svg('text', {x: ap.x_position + 3, y: ap.y_position - 3, class: 'map-label'}, ap.ap_id.toUpperCase());
-  }
-  for (const node of nodes) {
+  const apMarkers = aps.map(ap => ({...ap, node_id: ap.ap_id, name: ap.ap_id.toUpperCase()}));
+  for (const node of [...apMarkers, ...nodes]) {
+    const isAp = node.node_id.startsWith('ap');
     const recent = events.some(e => e.node_id === node.node_id && Date.now() - Date.parse(e.timestamp) < 5000);
     const group = svg('g', {transform: `translate(${node.x_position} ${node.y_position})`, 'data-node-id': node.node_id,
       class: `${canMove() ? 'movable' : ''} ${!selected ? 'preview' : ''}`,
@@ -101,8 +105,12 @@ function topology(aps, nodes, events) {
       'aria-label': `${node.name} at ${fmt(node.x_position)}, ${fmt(node.y_position)} metres. ${canMove() ? 'Drag or use arrow keys to move.' : 'Recorded position.'}`});
     svg('title', {}, `${node.name} · ${fmt(node.x_position)}, ${fmt(node.y_position)} m`, group);
     svg('circle', {cx: 0, cy: 0, r: 4, class: 'node-hit'}, undefined, group);
-    svg('circle', {cx: 0, cy: 0, r: 1.8, class: `station ${recent ? 'recent' : ''}`}, undefined, group);
-    svg('text', {x: 3, y: 1, class: 'map-label'}, node.name, group);
+    if (isAp) {
+      svg('rect', {x: -2, y: -2, width: 4, height: 4, rx: .5, class: 'ap'}, undefined, group);
+    } else {
+      svg('circle', {cx: 0, cy: 0, r: 1.8, class: `station ${recent ? 'recent' : ''}`}, undefined, group);
+    }
+    svg('text', {x: 3, y: isAp ? -3 : 1, class: 'map-label'}, node.name, group);
     const key = `${selected}:${node.node_id}`, pending = pendingMoves.get(key);
     if (pending && Math.abs(node.x_position - pending.x) < .3 && Math.abs(node.y_position - pending.y) < .3) {
       pendingMoves.delete(key);
@@ -118,7 +126,7 @@ function mapPoint(event) {
   const matrix = $('map').getScreenCTM();
   if (!matrix) return null;
   const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
-  return bounded(point.x, point.y);
+  return point;
 }
 function cancelDrag() {
   if (!drag) return;
@@ -129,9 +137,13 @@ function cancelDrag() {
 async function commitPosition(nodeId, xy, experimentId) {
   if (experimentId !== selected) return;
   if (!experimentId) {
-    for (const node of view.nodes) draftPositions[node.node_id] = [node.x_position, node.y_position];
-    draftPositions[nodeId] = [xy.x, xy.y];
-    $('movement').value = 'manual';
+    if (nodeId.startsWith('ap')) {
+      draftApPositions[nodeId] = [xy.x, xy.y];
+    } else {
+      for (const node of view.nodes) draftPositions[node.node_id] = [node.x_position, node.y_position];
+      draftPositions[nodeId] = [xy.x, xy.y];
+      $('movement').value = 'manual';
+    }
     $('movement-status').textContent = `${nodeId.toUpperCase()} placed at ${xy.x}, ${xy.y} m. Start the experiment to use this layout.`;
     preview(); return;
   }
@@ -151,19 +163,28 @@ async function commitPosition(nodeId, xy, experimentId) {
 $('map').addEventListener('pointerdown', event => {
   const group = event.target.closest('[data-node-id]');
   if (!group || !canMove() || event.button !== 0 || drag) return;
-  const node = view.nodes.find(n => n.node_id === group.dataset.nodeId);
+  const nodeId = group.dataset.nodeId;
+  const node = view.nodes.find(n => n.node_id === nodeId) || view.aps.find(ap => ap.ap_id === nodeId);
   if (!node) return;
   event.preventDefault(); group.focus({preventScroll: true});
-  drag = {nodeId: node.node_id, experimentId: selected, pointerId: event.pointerId, group,
+  drag = {nodeId, anchor: mapPoint(event), experimentId: selected, pointerId: event.pointerId, group,
     original: {x: node.x_position, y: node.y_position}, xy: {x: node.x_position, y: node.y_position}};
   group.classList.add('dragging'); $('map').setPointerCapture(event.pointerId);
 });
 $('map').addEventListener('pointermove', event => {
   if (!drag || drag.pointerId !== event.pointerId) return;
-  const xy = mapPoint(event); if (!xy) return;
+  const pointer = mapPoint(event); if (!pointer || !drag.anchor) return;
+  const xy = bounded(drag.original.x + pointer.x - drag.anchor.x, drag.original.y + pointer.y - drag.anchor.y);
   drag.xy = xy; drag.group.setAttribute('transform', `translate(${xy.x} ${xy.y})`);
   const line = $('map').querySelector(`[data-link-node="${drag.nodeId}"]`);
   if (line) {line.setAttribute('x1', xy.x); line.setAttribute('y1', xy.y);}
+  const coverage = $('map').querySelector(`[data-coverage="${drag.nodeId}"]`);
+  if (coverage) {
+    coverage.setAttribute('cx', xy.x); coverage.setAttribute('cy', xy.y);
+    for (const link of $('map').querySelectorAll(`[data-link-ap="${drag.nodeId}"]`)) {
+      link.setAttribute('x2', xy.x); link.setAttribute('y2', xy.y);
+    }
+  }
   $('movement-status').textContent = `${drag.nodeId.toUpperCase()} → ${xy.x}, ${xy.y} m. Release to move.`;
 });
 $('map').addEventListener('pointerup', event => {
@@ -182,9 +203,10 @@ $('map').addEventListener('keydown', event => {
   const group = event.target.closest('[data-node-id]');
   if (!delta || !group || !canMove()) return;
   event.preventDefault();
-  const node = view.nodes.find(n => n.node_id === group.dataset.nodeId), step = event.shiftKey ? 10 : 2;
-  const previous = pendingMoves.get(`${selected}:${node.node_id}`) || {x: node.x_position, y: node.y_position};
-  commitPosition(node.node_id, bounded(previous.x + delta[0] * step, previous.y + delta[1] * step), selected);
+  const nodeId = group.dataset.nodeId;
+  const node = view.nodes.find(n => n.node_id === nodeId) || view.aps.find(ap => ap.ap_id === nodeId), step = event.shiftKey ? 10 : 2;
+  const previous = pendingMoves.get(`${selected}:${nodeId}`) || {x: node.x_position, y: node.y_position};
+  commitPosition(nodeId, bounded(previous.x + delta[0] * step, previous.y + delta[1] * step), selected);
 });
 function route() {
   const name = ['topology', 'nodes', 'history', 'comparison'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'topology';
@@ -195,6 +217,7 @@ function loadRunSettings(run) {
   const config = JSON.parse(run.configuration);
   $('algorithm').value = run.algorithm; $('scenario').value = run.scenario; $('seed').value = run.random_seed;
   $('station-count').value = config.station_count; $('movement').value = config.mobility_mode || 'automatic';
+  draftApPositions = structuredClone(config.ap_positions || {});
   draftPositions = structuredClone(config.initial_positions || {});
 }
 const comparisonFields = [
@@ -283,7 +306,7 @@ async function poll() {
       topology(aps, nodes, events);
       $('run-status').textContent = `${run.status}${run.error ? ' · ' + run.error : ''} · ${view.config.station_count} nodes${run.interactive ? ' · manual run' : ''}`;
       $('freshness').textContent = nodes.length ? `Last observation: ${nodes.map(n => n.timestamp).sort().at(-1)}. ${nodes.length} stations.` : activeStates.includes(run.status) ? 'Waiting for station measurements.' : 'This run recorded no station measurements.';
-      $('map-help').textContent = run.status === 'running' ? 'Drag a mobile node to move it in the running simulation. It stays there until you choose Resume scenario movement. You can also focus a node and use arrow keys.' : 'Recorded topology. Choose New experiment to add or arrange nodes. Live dragging is available while a run is running.';
+      $('map-help').textContent = run.status === 'running' ? 'Drag an access point or station, or focus it and use arrow keys. Resume movement restarts station routes and keeps access points in place.' : 'Recorded topology. Choose New experiment to add or arrange nodes. Live dragging is available while a run is running.';
     } else if (view.run || !view.config) {preview();}
     updateControls();
     rows('node-rows', nodes.map(n => [n.name, n.ap_id, n.ip_address, n.rssi, n.latency_ms, n.run_packet_loss_pct, n.run_throughput_mbps, n.run_jitter_ms]));
@@ -327,6 +350,7 @@ $('start').onclick = async () => {
   if (!$('seed').reportValidity() || !$('station-count').reportValidity()) return;
   starting = true; updateControls();
   const data = {algorithm: $('algorithm').value, scenario: $('scenario').value, random_seed: Number($('seed').value), station_count: Number($('station-count').value), mobility_mode: $('movement').value};
+  if (Object.keys(draftApPositions).length) data.ap_positions = draftApPositions;
   if (data.mobility_mode === 'manual') data.initial_positions = Object.fromEntries(Array.from({length: data.station_count}, (_, i) => {
     const id = `sta${i + 1}`; return [id, draftPositions[id] || ($('scenario').value === 'congested' && i === 4 ? [40, 2] : [(i % 5) * 20, Math.floor(i / 5) * 8 + i % 5])];
   }));
@@ -345,7 +369,7 @@ $('resume-movement').onclick = async () => {
   try {
     await api('/api/simulation/resume', {experiment_id: Number(selected)});
     for (const key of pendingMoves.keys()) if (key.startsWith(`${selected}:`)) pendingMoves.delete(key);
-    $('movement-status').textContent = 'Scenario movement requested. Nodes will follow their routes again.';
+    $('movement-status').textContent = 'Stations will follow their routes again.';
     $('message').textContent = ''; poll();
   } catch (error) {$('message').textContent = error.message; updateControls();}
 };

@@ -7,6 +7,8 @@ from pathlib import Path
 import shutil
 import sqlite3
 
+from simulation.config import access_point_positions
+
 
 def utcnow():
     return datetime.now(timezone.utc).isoformat()
@@ -185,7 +187,7 @@ class Database:
             if row['status'] != 'running':
                 raise RuntimeError('Nodes can only be moved while the experiment is running')
             if node_id is not None:
-                validate_position(json.loads(row['configuration']), node_id, x, y)
+                validate_position(json.loads(row['configuration']), node_id, x, y, access_point=node_id.startswith('ap'))
             return db.execute('''INSERT INTO movement_commands
                 (experiment_id,action,node_id,x_position,y_position,created_at)
                 VALUES (?,?,?,?,?,?)''',
@@ -198,9 +200,10 @@ class Database:
             for i in range(config['station_count']):
                 db.execute('INSERT INTO nodes VALUES (?,?,?) ON CONFLICT(node_id) DO UPDATE SET ip_address=excluded.ip_address',
                            (f'sta{i+1}', f'STA{i+1}', str(subnet[i+2])))
-            for i in range(config['ap_count']):
-                db.execute('INSERT INTO access_points VALUES (?,?,?,?) ON CONFLICT(ap_id) DO UPDATE SET x_position=excluded.x_position',
-                           (f'ap{i+1}', f'acn-ap{i+1}', i*config['spacing_m'], 0))
+            for ap_id, (x, y) in access_point_positions(config).items():
+                db.execute('''INSERT INTO access_points VALUES (?,?,?,?) ON CONFLICT(ap_id) DO UPDATE
+                            SET x_position=excluded.x_position, y_position=excluded.y_position''',
+                           (ap_id, f'acn-{ap_id}', x, y))
 
     def metric(self, experiment_id, row):
         fields = ('node_id','ap_id','timestamp','elapsed_s','x_position','y_position','rssi',

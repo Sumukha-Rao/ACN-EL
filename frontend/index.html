@@ -17,7 +17,7 @@
 <label>Mobile nodes<input id="station-count" type="number" min="1" max="20" value="5" required></label>
 <div class="node-actions"><button id="add-node" type="button" class="secondary">+ Add node</button>
 <button id="remove-node" type="button" class="secondary">− Remove last</button></div>
-<label>Movement<select id="movement"><option value="automatic">Scenario movement</option><option value="manual">Drag manually</option></select></label>
+<label>Movement<select id="movement"><option value="automatic">Scenario movement</option><option value="variable">Variable speed per station</option><option value="manual">Drag manually</option></select></label>
 <button id="start" type="button">Start experiment</button><button id="stop" type="button" class="secondary">Stop</button>
 </section>
 <div id="message" role="status" aria-live="polite"></div>
@@ -25,9 +25,9 @@
 <section id="topology" class="page"><h2>Live network topology</h2>
 <p>AP coverage, mobile positions and observed connections. Highlights show recent handover events.</p>
 <div class="map-tools"><p id="map-help">Add nodes before starting. Drag a node to place it, then start the experiment. You can also drag nodes during a live run.</p>
-<button id="resume-movement" type="button" class="secondary" disabled>Resume scenario movement</button></div>
+<button id="resume-movement" type="button" class="secondary" disabled>Resume station movement</button></div>
 <p id="movement-status" role="status" aria-live="polite">Preparing a new topology.</p>
-<svg id="map" viewBox="-42 -45 165 95" role="group" aria-label="Wireless topology. Focus a mobile node and use arrow keys to move it." aria-describedby="map-help"></svg>
+<svg id="map" viewBox="-42 -45 165 95" role="group" aria-label="Wireless topology. Focus an access point or station and use arrow keys to move it." aria-describedby="map-help"></svg>
 <p id="freshness">Waiting for genuine emulator measurements.</p></section>
 <section id="nodes" class="page" hidden><h2>Mobile node monitoring</h2>
 <p>Throughput, loss and jitter become available from the receiver summary when a run completes.</p>

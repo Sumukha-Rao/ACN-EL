@@ -20,16 +20,25 @@ def movement_bounds(config):
             -radius, radius)
 
 
-def validate_position(config, node_id, x, y, initial=False):
-    if node_id not in {f'sta{i+1}' for i in range(config['station_count'])}:
+def access_point_positions(config):
+    layout = config.get('ap_positions', {})
+    return {f'ap{i+1}': layout.get(f'ap{i+1}', (i * config['spacing_m'], 0))
+            for i in range(config['ap_count'])}
+
+
+def validate_position(config, node_id, x, y, initial=False, access_point=False):
+    if access_point:
+        if node_id not in access_point_positions(config):
+            raise ValueError('Unknown access point in this experiment')
+    elif node_id not in {f'sta{i+1}' for i in range(config['station_count'])}:
         raise ValueError('Unknown mobile node in this experiment')
     if any(type(v) not in (int, float) or (type(v) is float and not math.isfinite(v)) for v in (x, y)):
         raise ValueError('Position coordinates must be finite numbers')
     left, right, bottom, top = movement_bounds(config)
     if not left <= x <= right or not bottom <= y <= top:
         raise ValueError('Position is outside the topology map')
-    if initial and all(math.hypot(x - i*config['spacing_m'], y, STATION_HEIGHT_M) > config['range_m']
-                       for i in range(config['ap_count'])):
+    if initial and all(math.hypot(x - ax, y - ay, STATION_HEIGHT_M) > config['range_m']
+                       for ax, ay in access_point_positions(config).values()):
         raise ValueError(f'{node_id} must start within AP coverage')
 
 

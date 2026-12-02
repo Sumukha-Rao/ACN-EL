@@ -4,3 +4,4 @@
 .chart,.chart-grid>div{position:relative;min-width:0}
 .chart canvas,.chart-grid canvas,.selection label,.selection select{max-width:100%}
 #run-status,#message{overflow-wrap:anywhere}
+.movable:focus .ap,.movable:hover .ap{stroke:#e08119;stroke-width:.7}

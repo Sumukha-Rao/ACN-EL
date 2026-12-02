@@ -38,11 +38,16 @@ fields or values return 400. Offline worker returns 503; an active experiment
 returns 409. The worker changes `queued` to `running` after claiming it.
 
 Optional Start fields: `station_count` (integer 1–20, default 5), `mobility_mode`
-(`automatic`, the default, or `manual`), and `initial_positions` (manual mode
+(`automatic` by default, `variable`, or `manual`), and `initial_positions` (manual mode
 only, a mapping such as `{"sta1":[30,12],"sta2":[70,-10]}`). Unspecified manual
 positions use the default layout. Congested AP requires at least five nodes for
 its STA5 background source. Each initial position must be within an AP's radio
 range so the station can start traffic. A live move may take it outside coverage.
+
+With `variable` movement every station traverses the map at its own continuously
+changing speed. The scenario sets the reference speed and the seed makes paths
+repeatable. In any movement mode, `ap_positions` can set initial AP coordinates,
+for example `{"ap2":[45,-8]}`.
 
 Move body:
 
@@ -52,13 +57,14 @@ Move body:
 
 Coordinates are finite numbers in metres. For the default three-AP topology,
 x must be -35…115 and y -35…35. The node must belong to the experiment.
+Use a station ID or an access point ID such as `ap2`.
 The worker applies a move at its next evaluation and holds that node there.
 HTTP 202 acknowledges the request; `GET /api/movements?experiment_id=1` reports
 `applied_at` and `elapsed_s` once applied. Positions in `GET /api/nodes` remain
 observations, rather than requested values.
 
-Resume body is `{"experiment_id":1}`. It releases all held positions, including
-an initial manual layout, and resumes the scenario's time-based paths. Move and
+Resume body is `{"experiment_id":1}`. It releases held station positions, including
+an initial manual layout, and resumes the selected automatic or variable-speed routes. APs keep their latest applied positions, which are available from `GET /api/access-points?experiment_id=1`. Move and
 resume return 400 for invalid data, 404 for an unknown experiment, 409 unless
 the experiment is running, and 503 for an offline worker.
 
