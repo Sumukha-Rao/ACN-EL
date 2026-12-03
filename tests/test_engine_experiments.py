@@ -280,3 +280,29 @@ def test_five_configuration_variants_at_one_seed_do_not_complete_design(db):
     report = comparisons(db)
     assert report['paired_configurations'] == 25
     assert not report['complete_design']
+
+
+def test_interruption_bound_restarts_after_policy_stops_requesting_target(db):
+    """A request abandoned by the policy must not date a later request for the same AP."""
+    clock = Clock()
+    config = configuration('normal')
+    config.update(duration_s=8, handover={'consecutive': 1, 'cooldown_s': 0})
+    db.enqueue('ssf', 'normal', config, 42, 'test')
+    experiment = db.claim()
+
+    class RetryAdapter(TestAdapter):
+        def candidates(self, node, latest):
+            # ap2 is strongest at t=0, ap1 at t=1..3, then ap2 again.
+            ap2 = -35 if clock.t == 0 or clock.t >= 4 else -79
+            return [{'ap_id': 'ap1', 'rssi': -60}, {'ap_id': 'ap2', 'rssi': ap2}]
+        def associate(self, node, ap):
+            self.requests.append((clock.t, ap))
+            if clock.t >= 4:  # The first request at t=0 never completes.
+                self.ap = ap
+
+    adapter = RetryAdapter(clock)
+    assert execute(db, experiment, adapter, clock) == 'completed'
+    assert adapter.requests == [(0, 'ap2'), (4, 'ap2')]
+    event = db.query("SELECT * FROM handover_events WHERE new_ap_id='ap2'")[0]
+    # Last reply before the t=4 decision (1004) to first reply at observation (1005).
+    assert event['interruption_ms'] == pytest.approx(1000)

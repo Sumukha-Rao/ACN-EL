@@ -79,9 +79,14 @@ def _run(database, experiment, adapter, clock):
             target, reason = policies[name].decide(candidates, row['ap_id'], elapsed)
             database.execute('INSERT INTO decisions (experiment_id,node_id,timestamp,target_ap_id,reason,candidates) VALUES (?,?,?,?,?,?)',
                              (experiment_id,name,utcnow(),target,reason,json.dumps(candidates,allow_nan=False)))
+            if request and target != request['target']:
+                # The policy no longer asks for this AP. Keep the request so a late
+                # association still matches it, but date any new request afresh.
+                request['superseded'] = True
             # Retry failed associations at most once every two seconds.
             if target and (not request or clock.monotonic()-request['last_attempt'] >= 2):
-                first_at = request['at'] if request and request['target'] == target else clock.time()
+                continued = request and request['target'] == target and not request.get('superseded')
+                first_at = request['at'] if continued else clock.time()
                 last_attempt = clock.monotonic()
                 adapter.associate(name, target)
                 pending[name] = {'at': first_at, 'last_attempt': last_attempt, 'target': target, 'reason': reason}
